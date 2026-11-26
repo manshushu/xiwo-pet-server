@@ -7,6 +7,14 @@ const wsServer = require('../ws/ws-server');
 const { applyStudentScoreChange } = require('../services/score-helper');
 const { getCurrentPeriodKey, computeStudentMetrics, computeClassHonorBadges, buildLeaderboard } = require('../services/ranking-helper');
 const { LEADERBOARD_TYPES } = require('../public/shared/js/skins-catalog');
+const { buildAuditLogs, revertSingleLog } = require('../services/recovery-helper');
+const {
+    hasValidTeacherCookie,
+    setTeacherAuthCookie,
+    isLocalhostRequest,
+    clearLoginFailure,
+    clearAllLoginFailures
+} = require('../services/security-helper');
 
 function enrichStudentsWithHonors(safeStudents, cfg) {
     const periodKey = getCurrentPeriodKey(cfg);
@@ -17,7 +25,8 @@ function enrichStudentsWithHonors(safeStudents, cfg) {
             ...s,
             rankInfo: metrics.rank,
             honorScore: metrics.honorScore,
-            honorBadges: badgeMap.get(s.id) || []
+            honorBadges: badgeMap.get(s.id) || [],
+            homeworkUnlock: dataStore.getActiveStudentUnlock(s.id)
         };
     });
 }
@@ -27,14 +36,29 @@ function requireTeacher(req, res, next) {
     if (req.session && req.session.role === 'teacher') {
         return next();
     }
-    // 本机 localhost 访问时提供便携通道
-    const ip = req.ip || req.connection.remoteAddress;
-    if (ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1') {
-        req.session.role = 'teacher';
-        req.session.displayName = '教师机控制台';
+
+    if (hasValidTeacherCookie(req, dataStore.getTeacherPasswordHash())) {
+        if (req.session && !req.session.role) {
+            req.session.role = 'teacher';
+            req.session.displayName = '教师机控制台';
+        }
         return next();
     }
-    return res.status(403).json({ success: false, message: '无权访问教师管控接口' });
+
+    // 本机 localhost 访问时提供便携通道
+    if (isLocalhostRequest(req)) {
+        if (req.session && !req.session.role) {
+            req.session.role = 'teacher';
+            req.session.displayName = '教师机控制台';
+        }
+        return next();
+    }
+
+    return res.status(403).json({
+        success: false,
+        code: 'TEACHER_AUTH_REQUIRED',
+        message: '登录状态已失效，请重新登录教师端'
+    });
 }
 
 router.use(requireTeacher);
@@ -125,8 +149,52 @@ router.post('/mode', (req, res) => {
 
     dataStore.addLog('mode_change', `切换课堂模式为「${modeNames[mode]}」${durationSeconds > 0 ? `，限时${durationSeconds}秒` : ''}`, null, null, '教师');
     broadcaster.broadcastModeChange(mode, updatedPermissions.modeEndTime);
+    if (mode === 'dismissed') {
+        broadcaster.broadcastClassState();
+    }
 
     res.json({ success: true, permissions: updatedPermissions });
+});
+
+// 一键收回全班或单个学生的作业自由活动解锁
+router.post('/homework-unlock/revoke', (req, res) => {
+    const { studentId, all = false } = req.body || {};
+
+    if (all) {
+        const currentUnlocks = Object.keys(dataStore.getPermissions().studentUnlocks || {});
+        dataStore.clearAllStudentUnlocks();
+        currentUnlocks.forEach(sid => {
+            broadcaster.sendToStudent(Number(sid), 'personal_unlock_update', {
+                unlocked: false,
+                level: 'revoked',
+                unlock: null,
+                message: '📚 教师已收回本次作业个人自由活动权限'
+            });
+        });
+        dataStore.addLog('homework_unlock_clear', '一键收回了全班作业个人自由活动权限', null, null, '教师');
+        broadcaster.broadcastClassState();
+        return res.json({ success: true, clearedCount: currentUnlocks.length });
+    }
+
+    const numId = Number(studentId);
+    if (!numId) {
+        return res.status(400).json({ success: false, message: '缺少有效 studentId' });
+    }
+    const student = dataStore.getStudentById(numId);
+    if (!student) {
+        return res.status(404).json({ success: false, message: '学生未找到' });
+    }
+
+    const existed = dataStore.revokeStudentUnlock(numId);
+    broadcaster.sendToStudent(numId, 'personal_unlock_update', {
+        unlocked: false,
+        level: 'revoked',
+        unlock: null,
+        message: '📚 教师已收回你的个人自由活动权限'
+    });
+    dataStore.addLog('homework_unlock_revoke', `收回了 ${student.displayName} 的作业个人自由活动权限`, student.id, student.displayName, '教师');
+    broadcaster.broadcastClassState();
+    return res.json({ success: true, revoked: existed });
 });
 
 // 随机提问抽选学生
@@ -229,8 +297,11 @@ router.post('/student/reset-pwd', (req, res) => {
     const ok = dataStore.resetStudentPassword(studentId, newPassword);
     if (ok) {
         const student = dataStore.getStudentById(studentId);
-        dataStore.addLog('pwd_reset', `重置了 ${student.displayName} 的登录密码`, student.id, student.displayName, '教师');
-        return res.json({ success: true, message: `密码已成功重置为 ${newPassword}` });
+        if (student) {
+            clearLoginFailure(null, student.username);
+            dataStore.addLog('pwd_reset', `重置了 ${student.displayName} 的登录密码并解除登录锁定`, student.id, student.displayName, '教师');
+        }
+        return res.json({ success: true, message: `密码已成功重置为 ${newPassword}，登录锁定已同步解除` });
     }
     res.status(404).json({ success: false, message: '学生未找到' });
 });
@@ -330,6 +401,9 @@ router.post('/batch-create', (req, res) => {
         });
     }
 
+    if (resetAll) {
+        clearAllLoginFailures();
+    }
     dataStore.saveStudents();
     dataStore.addLog('roster_import', `批量更新了学生名单，共 ${students.length} 名学生`, null, null, '教师');
     broadcaster.broadcastClassState();
@@ -395,6 +469,66 @@ router.get('/logs', (req, res) => {
     res.json({ success: true, logs: dataStore.getLogs(limit, studentId) });
 });
 
+// 获取带追缴标记、设备码溯源与高频异常高亮的审计日志
+router.get('/audit-logs', (req, res) => {
+    const limit = Number(req.query.limit) || 200;
+    const studentId = req.query.studentId ? Number(req.query.studentId) : null;
+    const type = req.query.type || 'all';
+    const deviceId = req.query.deviceId ? String(req.query.deviceId).trim() : '';
+    const month = req.query.month ? String(req.query.month).trim() : 'recent';
+    const onlyRecoverable = req.query.onlyRecoverable === 'true';
+    const onlySuspicious = req.query.onlySuspicious === 'true';
+    const result = buildAuditLogs({ limit, studentId, type, deviceId, month, onlyRecoverable, onlySuspicious });
+    res.json({
+        success: true,
+        logs: result.logs,
+        totalMatched: result.totalMatched,
+        availableMonths: result.availableMonths,
+        deviceSummary: result.deviceSummary
+    });
+});
+
+// 单条或批量撤销消费/互动并原路追缴资产
+router.post('/logs/revert', (req, res) => {
+    const rawIds = Array.isArray(req.body?.logIds)
+        ? req.body.logIds
+        : (req.body?.logId ? [req.body.logId] : []);
+
+    const logIds = [...new Set(rawIds.map(id => String(id || '').trim()).filter(Boolean))];
+    if (logIds.length === 0) {
+        return res.status(400).json({ success: false, message: '请选择需要追缴撤销的日志记录' });
+    }
+
+    const operatorName = req.session?.displayName || '教师';
+    const results = [];
+    let successCount = 0;
+    let failCount = 0;
+
+    for (const logId of logIds) {
+        const result = revertSingleLog(logId, operatorName);
+        results.push(result);
+        if (result.success) {
+            successCount++;
+        } else {
+            failCount++;
+        }
+    }
+
+    if (successCount > 0) {
+        broadcaster.broadcastClassState();
+    }
+
+    res.json({
+        success: successCount > 0,
+        successCount,
+        failCount,
+        results,
+        message: failCount === 0
+            ? `已成功追缴并撤销 ${successCount} 条消费记录`
+            : `成功追缴 ${successCount} 条，跳过/失败 ${failCount} 条`
+    });
+});
+
 // 导出系统数据快照
 router.get('/export', (req, res) => {
     const payload = {
@@ -421,6 +555,7 @@ router.post('/settings', (req, res) => {
     }
     if (newTeacherPassword && newTeacherPassword.length >= 4) {
         dataStore.setTeacherPassword(newTeacherPassword);
+        setTeacherAuthCookie(res, dataStore.getTeacherPasswordHash());
     }
     const finalAi = aiConfig || aiReview;
     if (finalAi) {

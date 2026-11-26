@@ -69,6 +69,7 @@ class Broadcaster {
                 rankInfo: metrics.rank,
                 honorScore: metrics.honorScore,
                 honorBadges: badgeMap.get(s.id) || [],
+                homeworkUnlock: dataStore.getActiveStudentUnlock(s.id),
                 pet: s.pet
             };
         });

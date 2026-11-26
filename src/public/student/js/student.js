@@ -3,6 +3,7 @@ class StudentApp {
     constructor() {
         this.student = null;
         this.permissions = {};
+        this.personalUnlock = null;
         this.config = { className: '班级', adoptionMode: 'choose' };
         this.classmates = [];
         this.ws = null;
@@ -52,7 +53,11 @@ class StudentApp {
                 return;
             }
             this.student = data.student;
+            this.mustChangePassword = Boolean(data.mustChangePassword);
             await this.fetchMe();
+            if (this.mustChangePassword) {
+                this.openPasswordModal(true);
+            }
         } catch (err) {
             window.location.replace('/student/login.html');
         }
@@ -65,6 +70,7 @@ class StudentApp {
             if (data.success) {
                 this.student = data.student;
                 this.permissions = data.permissions || {};
+                this.personalUnlock = data.personalUnlock || data.student?.personalUnlock || null;
                 if (data.config) this.config = data.config;
                 this.updateUi();
             }
@@ -208,8 +214,8 @@ class StudentApp {
         // 更新课堂模式提示与按键锁
         this.updateModeBanner();
 
-        // 首次进入尚未领养三系初始伙伴时，弹出领养仪式弹窗
-        if (pet.hasChosenStarter !== true) {
+        // 首次进入尚未领养三系初始伙伴时，弹出领养仪式弹窗（若需强制改密码，先改密码再领养）
+        if (pet.hasChosenStarter !== true && !this.mustChangePassword && !this.forcePasswordModal) {
             this.openStarterAdoptModal();
         }
     }
@@ -366,7 +372,7 @@ class StudentApp {
             // 若有弹窗打开则暂停后台漫步
             if (document.querySelector('.modal-overlay.active')) return;
 
-            const mode = this.permissions.currentMode || 'class';
+            const mode = this.getEffectiveMode();
             const wrap = document.getElementById('pet-hero-wrap');
             if (!wrap) return;
 
@@ -398,9 +404,19 @@ class StudentApp {
         this.playAudioPurr();
     }
 
+    getEffectiveMode() {
+        const rawMode = this.permissions?.currentMode || 'class';
+        if (rawMode === 'class' && this.personalUnlock) {
+            return 'interactive';
+        }
+        return rawMode;
+    }
+
     // ── 课堂模式横幅与按键控制 ────────────────────────────────
     updateModeBanner() {
-        const mode = this.permissions.currentMode || 'class';
+        const rawMode = this.permissions.currentMode || 'class';
+        const mode = this.getEffectiveMode();
+        const isPersonalHomeworkUnlock = rawMode === 'class' && Boolean(this.personalUnlock);
         const banner = document.getElementById('mode-banner');
         const icon = document.getElementById('mode-banner-icon');
         const text = document.getElementById('mode-banner-text');
@@ -419,7 +435,7 @@ class StudentApp {
         if (mode === 'class') {
             banner.classList.add('mode-class');
             icon.textContent = '📚';
-            text.textContent = '上课专注模式进行中：宠物正在乖巧伴读，积极回答问题可赢取课堂币！';
+            text.textContent = '上课专注模式进行中：宠物正在乖巧伴读，提交合格作业即可解锁自由活动！';
             if (btnTouch) btnTouch.disabled = true;
             if (btnFeed) btnFeed.disabled = true;
             if (btnCloset) btnCloset.disabled = true;
@@ -430,7 +446,7 @@ class StudentApp {
                 btnExport.disabled = true;
                 btnExport.style.display = 'none';
             }
-            if (!this.visitingHost) this.setDialogue('嘘~ 上课认真听讲，记好笔记哦！📘');
+            if (!this.visitingHost) this.setDialogue('嘘~ 上课认真听讲，交完合格作业就可以陪我玩啦！📘');
         } else if (mode === 'break') {
             banner.classList.add('mode-interactive');
             icon.textContent = '☕';
@@ -448,8 +464,22 @@ class StudentApp {
             if (!this.visitingHost) this.setDialogue('下课休息啦！点击草坪带我散步吧~ 🐾');
         } else if (mode === 'interactive') {
             banner.classList.add('mode-interactive');
-            icon.textContent = '🎮';
-            text.textContent = '自由互动时间开放！美食工坊、物种图鉴、邻里串门与 Mind+ 角色导出已解锁！';
+            if (isPersonalHomeworkUnlock) {
+                const unlockLevel = this.personalUnlock?.level || 'passed';
+                if (unlockLevel === 'excellent') {
+                    icon.textContent = '🌟';
+                    text.textContent = '作业获评优秀！你的小宠物已专属开放自由活动（喂食、抚摸、换装与串门）！';
+                } else if (unlockLevel === 'good') {
+                    icon.textContent = '👍';
+                    text.textContent = '作业获评良好！你的小宠物已专属开放自由活动（喂食、抚摸、换装与串门）！';
+                } else {
+                    icon.textContent = '✅';
+                    text.textContent = '作业检查合格！你的小宠物已专属开放自由活动（喂食、抚摸、换装与串门）！';
+                }
+            } else {
+                icon.textContent = '🎮';
+                text.textContent = '自由互动时间开放！美食工坊、物种图鉴、邻里串门与 Mind+ 角色导出已解锁！';
+            }
             if (btnTouch) btnTouch.disabled = false;
             if (btnFeed) btnFeed.disabled = false;
             if (btnCloset) btnCloset.disabled = false;
@@ -460,7 +490,11 @@ class StudentApp {
                 btnExport.disabled = false;
                 btnExport.style.display = 'inline-flex';
             }
-            if (!this.visitingHost) this.setDialogue('主人，我想吃美食工坊里的好吃的！🍱');
+            if (!this.visitingHost) {
+                this.setDialogue(isPersonalHomeworkUnlock
+                    ? '主人作业真棒！我已经解锁自由活动啦，快来喂我吧！🎉'
+                    : '主人，我想吃美食工坊里的好吃的！🍱');
+            }
         } else if (mode === 'outfit_create') {
             banner.classList.add('mode-outfit');
             icon.textContent = '🎨';
@@ -571,10 +605,38 @@ class StudentApp {
         if (type === 'mode_change') {
             this.permissions.currentMode = data.mode;
             this.permissions.modeEndTime = data.modeEndTime;
-            if (data.mode === 'class' && this.visitingHost) {
+            if (data.mode === 'dismissed') {
+                this.personalUnlock = null;
+            }
+            if (this.getEffectiveMode() === 'class' && this.visitingHost) {
                 this.exitVisitMode();
             }
             this.updateModeBanner();
+        }
+
+        if (type === 'personal_unlock_update') {
+            this.personalUnlock = data?.unlocked
+                ? (data.unlock || { level: data.level || 'passed', reason: data.feedback || '' })
+                : null;
+            if (!data?.unlocked && this.getEffectiveMode() === 'class' && this.visitingHost) {
+                this.exitVisitMode();
+            }
+            this.updateModeBanner();
+            if (data?.message) {
+                this.triggerBubble(data.message);
+                if (data.unlocked) {
+                    this.triggerPetJump();
+                    this.playAudioReward();
+                }
+            }
+        }
+
+        if (type === 'homework_excellent') {
+            if (data?.studentId === this.student.id) {
+                this.triggerBubble('🌟 作业获评优秀！全班大屏为你点赞~');
+            } else if (data?.displayName) {
+                this.triggerBubble(`🌟 ${data.displayName} 作业获评优秀！`);
+            }
         }
 
         if (type === 'score_update') {
@@ -688,7 +750,8 @@ class StudentApp {
     // ── 互动 1：多部位抚摸与撒娇 ──────────────────────────────
     async handlePetTouch(part = 'head', event = null) {
         if (event) event.stopPropagation();
-        if (this.permissions.currentMode === 'class' || this.permissions.currentMode === 'dismissed') {
+        const mode = this.getEffectiveMode();
+        if (mode === 'class' || mode === 'dismissed') {
             this.triggerBubble('📚 上课专注时间，下课再摸我哟~');
             return;
         }
@@ -728,7 +791,8 @@ class StudentApp {
 
     // ── 互动 2：多品类美食工坊与抛投动画 ──────────────────────
     openFoodShop() {
-        if (this.permissions.currentMode !== 'interactive' && this.permissions.currentMode !== 'break') {
+        const mode = this.getEffectiveMode();
+        if (mode !== 'interactive' && mode !== 'break') {
             alert('当前课堂模式未开放喂食功能，请等待课间或自由互动时间！');
             return;
         }
@@ -836,6 +900,7 @@ class StudentApp {
 
     // ── 初始/新轮宠物领养仪式（支持自选与3次抽蛋双模式） ─────────
     openStarterAdoptModal() {
+        if (this.mustChangePassword || this.forcePasswordModal) return;
         const modal = document.getElementById('modal-starter-adopt');
         if (!modal) return;
 
@@ -1911,7 +1976,7 @@ class StudentApp {
     }
 
     exportPetToMindPlus(customNickname = '') {
-        const mode = this.permissions.currentMode || 'class';
+        const mode = this.getEffectiveMode();
         if (mode !== 'interactive' && mode !== 'outfit_create') {
             alert('当前课堂模式尚未开放导出功能，请等待任课老师开启「自由互动」或「装扮时间」！');
             return;
@@ -2168,11 +2233,23 @@ class StudentApp {
     }
 
     // ── 修改密码与成长日志 ────────────────────────────────────
-    openPasswordModal() {
-        document.getElementById('pwd-old').value = '';
-        document.getElementById('pwd-new').value = '';
-        document.getElementById('pwd-feedback').style.display = 'none';
+    openPasswordModal(force = false) {
+        this.forcePasswordModal = Boolean(force || this.mustChangePassword);
+        const oldInput = document.getElementById('pwd-old');
+        const newInput = document.getElementById('pwd-new');
+        const fb = document.getElementById('pwd-feedback');
+        const notice = document.getElementById('pwd-force-notice');
+        const closeBtn = document.getElementById('modal-password-close');
+        const titleEl = document.getElementById('modal-password-title');
+
+        oldInput.value = this.forcePasswordModal ? '123' : '';
+        newInput.value = '';
+        fb.style.display = 'none';
+        if (notice) notice.style.display = this.forcePasswordModal ? 'block' : 'none';
+        if (closeBtn) closeBtn.style.display = this.forcePasswordModal ? 'none' : '';
+        if (titleEl) titleEl.textContent = this.forcePasswordModal ? '🔒 请先修改初始密码' : '🔑 修改个人登录密码';
         this.openModal('modal-password');
+        setTimeout(() => (this.forcePasswordModal ? newInput : oldInput).focus(), 80);
     }
 
     async submitChangePassword() {
@@ -2195,8 +2272,17 @@ class StudentApp {
             });
             const data = await res.json();
             if (data.success) {
+                this.mustChangePassword = false;
+                this.forcePasswordModal = false;
+                const closeBtn = document.getElementById('modal-password-close');
+                const notice = document.getElementById('pwd-force-notice');
+                if (closeBtn) closeBtn.style.display = '';
+                if (notice) notice.style.display = 'none';
                 alert('密码修改成功，下次登录请使用新密码！');
                 this.closeModal('modal-password');
+                if (this.student?.pet?.hasChosenStarter !== true) {
+                    this.openStarterAdoptModal();
+                }
             } else {
                 fb.textContent = data.message || '修改失败';
                 fb.style.color = '#DC2626';
@@ -2445,6 +2531,9 @@ class StudentApp {
     }
 
     closeModal(id) {
+        if (id === 'modal-password' && this.forcePasswordModal) {
+            return;
+        }
         const el = document.getElementById(id);
         if (el) el.classList.remove('active');
     }
@@ -2452,7 +2541,10 @@ class StudentApp {
     bindEvents() {
         window.addEventListener('keydown', (e) => {
             if (e.key === 'Escape') {
-                document.querySelectorAll('.modal-overlay').forEach(m => m.classList.remove('active'));
+                document.querySelectorAll('.modal-overlay').forEach(m => {
+                    if (m.id === 'modal-password' && this.forcePasswordModal) return;
+                    m.classList.remove('active');
+                });
             }
         });
     }

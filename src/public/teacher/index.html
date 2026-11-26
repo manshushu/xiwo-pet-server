@@ -32,6 +32,9 @@
 
         <!-- 教师专属功能组 -->
         <div class="tool-group">
+            <button class="btn-tool" id="btn-revoke-all-unlocks" onclick="window.teacherApp.revokeAllHomeworkUnlocks()" title="一键收回全班通过作业解锁的个人自由活动权限">
+                <span>🔒</span> 收回作业解锁
+            </button>
             <button class="btn-tool" onclick="window.teacherApp.openTeacherLeaderboard()">
                 <span>🏆</span> 荣耀榜单
             </button>
@@ -156,6 +159,13 @@
                     </div>
                 </div>
 
+                <div style="border-top:1px solid var(--border-card); padding-top:12px; display:none;" id="single-student-unlock-row">
+                    <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; background:#ECFDF5; border:1.5px solid #6EE7B7; border-radius:10px; padding:8px 12px;">
+                        <span id="single-student-unlock-text" style="font-size:12px; font-weight:700; color:#065F46;">✅ 作业已解锁自由活动</span>
+                        <button class="btn-tool" style="padding:4px 10px; font-size:12px; border-color:#FCA5A5; color:#DC2626;" onclick="window.teacherApp.revokeSingleHomeworkUnlock()">收回解锁</button>
+                    </div>
+                </div>
+
                 <div style="border-top:1px solid var(--border-card); padding-top:12px; display:flex; gap:10px;">
                     <button class="btn-tool" style="flex:1;" onclick="window.teacherApp.resetPassword()">🔑 重置密码为123</button>
                     <button class="btn-tool" style="flex:1;" id="btn-toggle-freeze" onclick="window.teacherApp.toggleFreeze()">⏸️ 暂停账号</button>
@@ -188,15 +198,53 @@
         </div>
     </div>
 
-    <!-- 弹窗 5: 课堂操作日志 -->
+    <!-- 弹窗 5: 课堂操作日志与资产追缴 -->
     <div class="modal-overlay" id="modal-logs">
-        <div class="modal-window">
+        <div class="modal-window" style="max-width: 820px; width: 92vw;">
             <div class="modal-header">
-                <span class="modal-title">📜 课堂操作全量审计流水</span>
+                <span class="modal-title">📜 课堂审计流水与资产追缴</span>
                 <button class="modal-close" onclick="window.teacherApp.closeModal('modal-logs')">&times;</button>
             </div>
-            <div class="modal-body" id="logs-container" style="max-height:60vh; font-size:13px; display:flex; flex-direction:column; gap:8px;">
-                <!-- 动态填充日志条目目 -->
+            <div style="padding:12px 18px; border-bottom:1px solid var(--border-card); display:flex; flex-wrap:wrap; gap:8px; align-items:center; background:#F8FAFC;">
+                <select id="audit-filter-month" class="form-select" style="width:auto; min-width:135px;" onchange="window.teacherApp.loadAuditLogs()">
+                    <option value="recent">近期记录（主日志）</option>
+                </select>
+                <select id="audit-filter-student" class="form-select" style="width:auto; min-width:130px;" onchange="window.teacherApp.loadAuditLogs()">
+                    <option value="">全部学生</option>
+                </select>
+                <select id="audit-filter-device" class="form-select" style="width:auto; min-width:155px;" onchange="window.teacherApp.loadAuditLogs()">
+                    <option value="">全部设备码</option>
+                </select>
+                <select id="audit-filter-type" class="form-select" style="width:auto; min-width:130px;" onchange="window.teacherApp.loadAuditLogs()">
+                    <option value="all">全部操作类型</option>
+                    <option value="visit_treat">串门投喂 (-3币)</option>
+                    <option value="visit_highfive">串门击掌</option>
+                    <option value="outfit_like">装扮点赞 (+2币)</option>
+                    <option value="feed">宠物喂食</option>
+                    <option value="skin_buy">购买皮肤</option>
+                    <option value="bg_buy">购买背景</option>
+                    <option value="frame_buy">购买边框</option>
+                    <option value="title_buy">购买称号</option>
+                    <option value="acc_buy">购买配饰</option>
+                    <option value="daily_checkin">每日签到</option>
+                    <option value="login">登录记录</option>
+                    <option value="login_fail">密码错误</option>
+                    <option value="pwd_change">修改密码</option>
+                    <option value="asset_recover">追缴记录</option>
+                </select>
+                <label style="display:flex; align-items:center; gap:4px; font-size:12px; font-weight:700; cursor:pointer;">
+                    <input type="checkbox" id="audit-only-recoverable" onchange="window.teacherApp.loadAuditLogs()"> 仅看可追缴
+                </label>
+                <label style="display:flex; align-items:center; gap:4px; font-size:12px; font-weight:700; color:#DC2626; cursor:pointer;">
+                    <input type="checkbox" id="audit-only-suspicious" onchange="window.teacherApp.loadAuditLogs()"> 仅看异常（高频/同机多号）
+                </label>
+                <div style="margin-left:auto; display:flex; gap:8px; align-items:center;">
+                    <button class="btn-secondary" style="padding:5px 10px; font-size:12px;" onclick="window.teacherApp.toggleSelectAllRecoverable()">全选可追缴</button>
+                    <button class="btn-primary" style="padding:5px 12px; font-size:12px; background:#DC2626; border-color:#DC2626;" onclick="window.teacherApp.batchRevertSelectedLogs()">批量追缴选中 (<span id="audit-selected-count">0</span>)</button>
+                </div>
+            </div>
+            <div class="modal-body" id="logs-container" style="max-height:58vh; font-size:13px; display:flex; flex-direction:column; gap:8px;">
+                <!-- 动态填充日志条目 -->
             </div>
         </div>
     </div>

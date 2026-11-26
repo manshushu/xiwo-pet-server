@@ -139,6 +139,92 @@
             margin-top: 6px;
             display: none;
             text-align: center;
+            line-height: 1.5;
+        }
+        .pwd-label-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            margin-bottom: 6px;
+        }
+        .pwd-label-row .form-label {
+            margin-bottom: 0;
+        }
+        .quick-fill-btn {
+            background: #FEF3C7;
+            border: 1.5px solid #F59E0B;
+            color: #92400E;
+            font-size: 12px;
+            font-weight: 700;
+            padding: 3px 10px;
+            border-radius: 999px;
+            cursor: pointer;
+            transition: all 0.15s;
+        }
+        .quick-fill-btn:hover {
+            background: #FDE68A;
+        }
+        .pwd-input-wrap {
+            position: relative;
+            display: flex;
+            align-items: center;
+        }
+        .pwd-input-wrap .form-input {
+            padding-right: 58px;
+        }
+        .pwd-toggle-btn {
+            position: absolute;
+            right: 8px;
+            background: #EFE9DA;
+            border: none;
+            color: var(--ink-main);
+            font-size: 12px;
+            font-weight: 700;
+            padding: 5px 10px;
+            border-radius: 8px;
+            cursor: pointer;
+        }
+        .pwd-toggle-btn:hover {
+            background: #E4DBC7;
+        }
+        .default-pwd-guide {
+            display: none;
+            margin-top: 10px;
+            background: #FFFBEB;
+            border: 2px solid #F59E0B;
+            border-radius: 14px;
+            padding: 12px 14px;
+            color: #92400E;
+            font-size: 13px;
+            font-weight: 700;
+            line-height: 1.6;
+            text-align: left;
+            width: 100%;
+        }
+        .default-pwd-guide-actions {
+            margin-top: 8px;
+            display: flex;
+            gap: 8px;
+        }
+        .guide-action-btn {
+            background: #F59E0B;
+            color: #FFFFFF;
+            border: none;
+            border-bottom: 3px solid #D97706;
+            border-radius: 999px;
+            padding: 6px 14px;
+            font-size: 12px;
+            font-weight: 800;
+            cursor: pointer;
+        }
+        .guide-action-btn:hover {
+            background: #D97706;
+        }
+        .login-btn:disabled {
+            opacity: 0.72;
+            cursor: not-allowed;
+            transform: none;
         }
     </style>
 </head>
@@ -159,25 +245,158 @@
                 </select>
             </div>
             <div class="form-group">
-                <label class="form-label">🔑 密码</label>
-                <input type="password" class="form-input" id="password" placeholder="默认 123" value="123" required>
+                <div class="pwd-label-row">
+                    <label class="form-label" id="pwd-label">🔑 密码（初始密码 123）</label>
+                    <button type="button" class="quick-fill-btn" id="btn-fill-default" onclick="fillDefaultPassword(false)">一键填入 123</button>
+                </div>
+                <div class="pwd-input-wrap">
+                    <input type="password" class="form-input" id="password" placeholder="初始密码 123，已改密请输新密码" value="123" required>
+                    <button type="button" class="pwd-toggle-btn" id="btn-toggle-pwd" onclick="togglePasswordVisibility()">显示</button>
+                </div>
+            </div>
+
+            <div class="default-pwd-guide" id="default-pwd-guide">
+                <div id="default-pwd-guide-text">💡 你是第一次登录，还没改过密码，请直接输入初始密码 123 登录（进去后再改自己的密码）。</div>
+                <div class="default-pwd-guide-actions">
+                    <button type="button" class="guide-action-btn" id="btn-guide-fill" onclick="fillDefaultPassword(true)">一键填入 123 并登录</button>
+                </div>
             </div>
 
             <div class="error-msg" id="login-error">账号或密码有误</div>
 
             <button type="submit" class="login-btn" id="btn-submit">🐾 进入</button>
         </form>
+
+        <div class="tip-box" id="login-tip-box">
+            💡 初始密码为 <strong id="tip-default-pwd">123</strong>（首次登录已自动填好，直接点“进入”即可；登录后请及时修改）。<br>
+            如已修改密码，请输入新密码；忘记密码可请老师重置。
+        </div>
     </div>
 
     <script src="/shared/js/skins-catalog.js"></script>
     <script src="/shared/js/pet-renderer.js"></script>
+    <script src="/shared/js/device-id.js"></script>
     <script>
         const welcomeSkins = ['starter_fire_fox', 'starter_water_penguin', 'starter_grass_dino'];
         const pickSkin = welcomeSkins[Math.floor(Math.random() * welcomeSkins.length)];
         document.getElementById('login-pet-rig').innerHTML = window.PetRenderer.renderSvg(pickSkin, [], 0, 115, { level: 1 });
 
+        let defaultStudentPwd = '123';
+        let lockCountdownTimer = null;
+        let lockRemainSec = 0;
+
+        function syncDefaultPwdLabels() {
+            const labelEl = document.getElementById('pwd-label');
+            const fillBtn = document.getElementById('btn-fill-default');
+            const guideBtn = document.getElementById('btn-guide-fill');
+            const tipPwdEl = document.getElementById('tip-default-pwd');
+            const pwdInput = document.getElementById('password');
+            if (labelEl) labelEl.textContent = `🔑 密码（初始密码 ${defaultStudentPwd}）`;
+            if (fillBtn) fillBtn.textContent = `一键填入 ${defaultStudentPwd}`;
+            if (guideBtn) {
+                guideBtn.textContent = lockRemainSec > 0
+                    ? `先填入 ${defaultStudentPwd}`
+                    : `一键填入 ${defaultStudentPwd} 并登录`;
+            }
+            if (tipPwdEl) tipPwdEl.textContent = defaultStudentPwd;
+            if (pwdInput) {
+                pwdInput.placeholder = `初始密码 ${defaultStudentPwd}，已改密请输新密码`;
+                if (!pwdInput.value || pwdInput.value === '123') {
+                    pwdInput.value = defaultStudentPwd;
+                }
+            }
+        }
+
+        function stopLockCountdown() {
+            if (lockCountdownTimer) {
+                clearInterval(lockCountdownTimer);
+                lockCountdownTimer = null;
+            }
+            lockRemainSec = 0;
+            const btn = document.getElementById('btn-submit');
+            if (btn) {
+                btn.disabled = false;
+                btn.textContent = '🐾 进入';
+            }
+            syncDefaultPwdLabels();
+        }
+
+        function startLockCountdown(seconds, baseMessage) {
+            stopLockCountdown();
+            lockRemainSec = Math.max(1, Number(seconds) || 0);
+            const btn = document.getElementById('btn-submit');
+            const errEl = document.getElementById('login-error');
+
+            const renderTick = () => {
+                if (lockRemainSec <= 0) {
+                    stopLockCountdown();
+                    if (errEl) {
+                        errEl.textContent = '冷却时间已结束，请重新点击进入';
+                        errEl.style.display = 'block';
+                    }
+                    return;
+                }
+                if (btn) {
+                    btn.disabled = true;
+                    btn.textContent = `请等待 ${lockRemainSec} 秒后再试`;
+                }
+                if (errEl && baseMessage) {
+                    errEl.textContent = baseMessage.replace(/\d+\s*秒/, `${lockRemainSec} 秒`);
+                    errEl.style.display = 'block';
+                }
+                syncDefaultPwdLabels();
+            };
+
+            renderTick();
+            lockCountdownTimer = setInterval(() => {
+                lockRemainSec -= 1;
+                renderTick();
+            }, 1000);
+        }
+
+        function togglePasswordVisibility() {
+            const pwdInput = document.getElementById('password');
+            const toggleBtn = document.getElementById('btn-toggle-pwd');
+            if (!pwdInput || !toggleBtn) return;
+            const showing = pwdInput.type === 'text';
+            pwdInput.type = showing ? 'password' : 'text';
+            toggleBtn.textContent = showing ? '显示' : '隐藏';
+        }
+
+        function fillDefaultPassword(autoSubmit) {
+            const pwdInput = document.getElementById('password');
+            const guideEl = document.getElementById('default-pwd-guide');
+            const errEl = document.getElementById('login-error');
+            if (pwdInput) {
+                pwdInput.value = defaultStudentPwd;
+                pwdInput.focus();
+            }
+            if (guideEl) guideEl.style.display = 'none';
+            if (errEl && lockRemainSec <= 0) {
+                errEl.style.display = 'none';
+            }
+            if (autoSubmit && lockRemainSec <= 0) {
+                const form = document.getElementById('login-form');
+                if (form) {
+                    form.requestSubmit ? form.requestSubmit() : handleLogin(new Event('submit'));
+                }
+            }
+        }
+
+        document.getElementById('username').addEventListener('change', () => {
+            stopLockCountdown();
+            const guideEl = document.getElementById('default-pwd-guide');
+            const errEl = document.getElementById('login-error');
+            if (guideEl) guideEl.style.display = 'none';
+            if (errEl) errEl.style.display = 'none';
+        });
+
         fetch('/api/auth/class-roster').then(r => r.json()).then(data => {
             if (!data.success) return;
+            if (data.defaultPassword) {
+                defaultStudentPwd = String(data.defaultPassword);
+                syncDefaultPwdLabels();
+            }
             const badge = document.getElementById('login-class-badge');
             if (badge && data.className) badge.textContent = `🏫 ${data.className}`;
             const sel = document.getElementById('username');
@@ -188,12 +407,17 @@
 
         async function handleLogin(e) {
             e.preventDefault();
+            if (lockRemainSec > 0) return;
+
             const username = document.getElementById('username').value.trim();
             const password = document.getElementById('password').value.trim();
             const errEl = document.getElementById('login-error');
+            const guideEl = document.getElementById('default-pwd-guide');
+            const guideTextEl = document.getElementById('default-pwd-guide-text');
             const btn = document.getElementById('btn-submit');
 
             errEl.style.display = 'none';
+            guideEl.style.display = 'none';
             btn.textContent = '正在进入庭院...';
             btn.disabled = true;
 
@@ -205,17 +429,33 @@
                 });
                 const data = await res.json();
                 if (data.success) {
+                    stopLockCountdown();
                     window.location.href = '/student/app.html';
                 } else {
+                    if (data.defaultPassword) {
+                        defaultStudentPwd = String(data.defaultPassword);
+                    }
+                    if (data.isDefaultPassword) {
+                        if (guideTextEl) {
+                            guideTextEl.textContent = `💡 你是第一次登录，还没改过密码，请直接输入初始密码 ${defaultStudentPwd} 登录（进去后再改自己的密码）。`;
+                        }
+                        guideEl.style.display = 'block';
+                    }
                     errEl.textContent = data.message || '登录失败';
                     errEl.style.display = 'block';
-                    btn.textContent = '🐾 进入萌宠庭院';
-                    btn.disabled = false;
+
+                    if (data.locked && data.remainSec > 0) {
+                        startLockCountdown(data.remainSec, data.message || '');
+                    } else {
+                        btn.textContent = '🐾 进入';
+                        btn.disabled = false;
+                        syncDefaultPwdLabels();
+                    }
                 }
             } catch (err) {
                 errEl.textContent = '网络连接异常，请确认教师端服务已启动';
                 errEl.style.display = 'block';
-                btn.textContent = '🐾 进入萌宠庭院';
+                btn.textContent = '🐾 进入';
                 btn.disabled = false;
             }
         }

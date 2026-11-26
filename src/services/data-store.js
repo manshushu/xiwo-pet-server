@@ -2,10 +2,12 @@ const fs = require('fs');
 const path = require('path');
 const bcrypt = require('bcryptjs');
 
-// 统一数据文件存储路径（支持开发环境与 pkg 打包后的可执行文件同级目录）
+// 统一数据文件存储路径（支持环境变量覆盖、开发环境与 pkg 打包后的可执行文件同级目录）
 const getDataDir = () => {
     let dir;
-    if (process.pkg) {
+    if (process.env.PET_DATA_DIR) {
+        dir = path.resolve(process.env.PET_DATA_DIR);
+    } else if (process.pkg) {
         // pkg 打包运行模式：保存在 exe 文件同级 data 目录下
         dir = path.join(path.dirname(process.execPath), 'data');
     } else {
@@ -22,6 +24,8 @@ const DATA_DIR = getDataDir();
 const STUDENTS_FILE = path.join(DATA_DIR, 'students.json');
 const OUTFITS_FILE = path.join(DATA_DIR, 'outfits.json');
 const LOGS_FILE = path.join(DATA_DIR, 'logs.json');
+const LOGS_ARCHIVE_DIR = path.join(DATA_DIR, 'logs_archive');
+const ACTIVE_LOG_LIMIT = 2000;
 const PERMISSIONS_FILE = path.join(DATA_DIR, 'permissions.json');
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
 const ROSTER_FILE = path.join(DATA_DIR, 'roster.json');
@@ -29,6 +33,46 @@ const CLASSES_DIR = path.join(DATA_DIR, 'classes');
 
 function normalizeClassKey(name) {
     return String(name || '').replace(/[\s()（）【】[\]]+/g, '').trim();
+}
+
+function getLocalDateKey(date = new Date()) {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, '0');
+    const d = String(date.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+}
+
+function getLogMonthKey(entry) {
+    const raw = entry && entry.fullTime ? new Date(entry.fullTime) : new Date();
+    const d = Number.isNaN(raw.getTime()) ? new Date() : raw;
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    return `${y}-${m}`;
+}
+
+function sortLogsDesc(list) {
+    return [...list].sort((a, b) => {
+        const ta = a && a.fullTime ? new Date(a.fullTime).getTime() : 0;
+        const tb = b && b.fullTime ? new Date(b.fullTime).getTime() : 0;
+        const va = Number.isNaN(ta) ? 0 : ta;
+        const vb = Number.isNaN(tb) ? 0 : tb;
+        return vb - va;
+    });
+}
+
+function mergeLogsById(primary, secondary) {
+    const map = new Map();
+    for (const item of [...(primary || []), ...(secondary || [])]) {
+        if (!item) continue;
+        if (item.id) {
+            if (!map.has(item.id)) {
+                map.set(item.id, item);
+            }
+        } else {
+            map.set(`__anon_${map.size}_${Math.random()}`, item);
+        }
+    }
+    return sortLogsDesc(Array.from(map.values()));
 }
 
 function getClassFilePath(className) {
@@ -95,7 +139,8 @@ let permissionsCache = {
     currentMode: 'class', // 'class' | 'break' | 'interactive' | 'dismissed'
     modeEndTime: null,
     decayEnabled: true,
-    allowOutfitPublish: false
+    allowOutfitPublish: false,
+    studentUnlocks: {}
 };
 let configCache = {
     port: 3000,
@@ -172,6 +217,23 @@ class DataStore {
             }
         } else {
             writeJsonAtomic(PERMISSIONS_FILE, permissionsCache);
+        }
+
+        if (!permissionsCache.studentUnlocks || typeof permissionsCache.studentUnlocks !== 'object' || Array.isArray(permissionsCache.studentUnlocks)) {
+            permissionsCache.studentUnlocks = {};
+            writeJsonAtomic(PERMISSIONS_FILE, permissionsCache);
+        } else {
+            const todayKey = getLocalDateKey();
+            let pruned = false;
+            for (const [sid, info] of Object.entries(permissionsCache.studentUnlocks)) {
+                if (!info || info.dateKey !== todayKey) {
+                    delete permissionsCache.studentUnlocks[sid];
+                    pruned = true;
+                }
+            }
+            if (pruned) {
+                writeJsonAtomic(PERMISSIONS_FILE, permissionsCache);
+            }
         }
 
         if (permissionsCache.currentMode === 'outfit_create') {
@@ -455,6 +517,7 @@ class DataStore {
             studentsCache = this.buildStudentsForClass(nextName);
         }
 
+        this.clearAllStudentUnlocks();
         this.saveStudents();
         this.addLog('class_switch', `切换当前上课班级为「${nextName}」（共 ${studentsCache.length} 名学生）`, null, null, '教师');
         return { className: nextName, studentCount: studentsCache.length };
@@ -472,6 +535,9 @@ class DataStore {
         } else {
             permissionsCache.modeEndTime = null;
         }
+        if (mode === 'dismissed') {
+            permissionsCache.studentUnlocks = {};
+        }
         writeJsonAtomic(PERMISSIONS_FILE, permissionsCache);
         return permissionsCache;
     }
@@ -480,6 +546,68 @@ class DataStore {
         Object.assign(permissionsCache, partial);
         writeJsonAtomic(PERMISSIONS_FILE, permissionsCache);
         return permissionsCache;
+    }
+
+    getActiveStudentUnlock(studentId) {
+        if (studentId === undefined || studentId === null) return null;
+        const map = permissionsCache.studentUnlocks;
+        if (!map || typeof map !== 'object') return null;
+        const key = String(studentId);
+        const rec = map[key];
+        if (!rec) return null;
+        if (rec.dateKey !== getLocalDateKey()) {
+            delete map[key];
+            writeJsonAtomic(PERMISSIONS_FILE, permissionsCache);
+            return null;
+        }
+        return rec;
+    }
+
+    grantStudentUnlock(studentId, { level = 'passed', reason = '作业检查通过', source = 'auto' } = {}) {
+        if (studentId === undefined || studentId === null) return null;
+        if (!permissionsCache.studentUnlocks || typeof permissionsCache.studentUnlocks !== 'object' || Array.isArray(permissionsCache.studentUnlocks)) {
+            permissionsCache.studentUnlocks = {};
+        }
+        const key = String(studentId);
+        const normalizedLevel = ['excellent', 'good', 'passed'].includes(level) ? level : 'passed';
+        const record = {
+            studentId: Number(studentId),
+            dateKey: getLocalDateKey(),
+            level: normalizedLevel,
+            reason: String(reason || '作业检查通过'),
+            source: String(source || 'auto'),
+            unlockedAt: new Date().toISOString()
+        };
+        permissionsCache.studentUnlocks[key] = record;
+        writeJsonAtomic(PERMISSIONS_FILE, permissionsCache);
+        return record;
+    }
+
+    revokeStudentUnlock(studentId) {
+        if (studentId === undefined || studentId === null) return false;
+        const map = permissionsCache.studentUnlocks;
+        if (!map || typeof map !== 'object') return false;
+        const key = String(studentId);
+        if (!Object.prototype.hasOwnProperty.call(map, key)) return false;
+        delete map[key];
+        writeJsonAtomic(PERMISSIONS_FILE, permissionsCache);
+        return true;
+    }
+
+    clearAllStudentUnlocks() {
+        const hadAny = permissionsCache.studentUnlocks && Object.keys(permissionsCache.studentUnlocks).length > 0;
+        permissionsCache.studentUnlocks = {};
+        if (hadAny) {
+            writeJsonAtomic(PERMISSIONS_FILE, permissionsCache);
+        }
+        return permissionsCache.studentUnlocks;
+    }
+
+    isStudentFreeActivityUnlocked(studentId) {
+        const mode = permissionsCache.currentMode || 'class';
+        if (mode === 'dismissed') return false;
+        if (mode === 'interactive' || mode === 'break') return true;
+        return Boolean(this.getActiveStudentUnlock(studentId));
     }
 
     // ── 系统配置 ────────────────────────────────────────────────
@@ -492,6 +620,10 @@ class DataStore {
             safeConfig.aiReview = safeConfig.aiConfig;
         }
         return safeConfig;
+    }
+
+    getTeacherPasswordHash() {
+        return configCache.teacherPasswordHash || '';
     }
 
     verifyTeacherPassword(password) {
@@ -553,7 +685,98 @@ class DataStore {
     }
 
     // ── 操作日志 ────────────────────────────────────────────────
-    addLog(type, detail, studentId = null, studentName = null, operator = '系统') {
+    readArchiveMonth(monthKey) {
+        if (!monthKey || !/^\d{4}-\d{2}$/.test(monthKey)) return [];
+        const filePath = path.join(LOGS_ARCHIVE_DIR, `${monthKey}.json`);
+        if (!fs.existsSync(filePath)) return [];
+        try {
+            const data = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
+            return Array.isArray(data) ? data : (Array.isArray(data?.logs) ? data.logs : []);
+        } catch (e) {
+            console.error(`[DataStore] 读取归档日志失败: ${filePath}`, e);
+            return [];
+        }
+    }
+
+    writeArchiveMonth(monthKey, entries) {
+        if (!monthKey || !/^\d{4}-\d{2}$/.test(monthKey)) return;
+        if (!fs.existsSync(LOGS_ARCHIVE_DIR)) {
+            fs.mkdirSync(LOGS_ARCHIVE_DIR, { recursive: true });
+        }
+        const filePath = path.join(LOGS_ARCHIVE_DIR, `${monthKey}.json`);
+        writeJsonAtomic(filePath, { month: monthKey, logs: entries });
+    }
+
+    archiveOverflowLogs(entries) {
+        if (!Array.isArray(entries) || entries.length === 0) return;
+        const grouped = new Map();
+        for (const entry of entries) {
+            if (!entry) continue;
+            const monthKey = getLogMonthKey(entry);
+            const bucket = grouped.get(monthKey) || [];
+            bucket.push(entry);
+            grouped.set(monthKey, bucket);
+        }
+        for (const [monthKey, newEntries] of grouped.entries()) {
+            const existing = this.readArchiveMonth(monthKey);
+            const merged = mergeLogsById(newEntries, existing);
+            this.writeArchiveMonth(monthKey, merged);
+        }
+    }
+
+    getAvailableLogMonths() {
+        const months = new Set();
+        for (const entry of logsCache) {
+            if (!entry) continue;
+            months.add(getLogMonthKey(entry));
+        }
+        if (fs.existsSync(LOGS_ARCHIVE_DIR)) {
+            try {
+                const files = fs.readdirSync(LOGS_ARCHIVE_DIR);
+                for (const file of files) {
+                    const match = file.match(/^(\d{4}-\d{2})\.json$/);
+                    if (match) {
+                        months.add(match[1]);
+                    }
+                }
+            } catch (e) {
+                console.error('[DataStore] 读取归档目录失败', e);
+            }
+        }
+        return Array.from(months).sort((a, b) => b.localeCompare(a));
+    }
+
+    getLogsByScope(scope = 'recent') {
+        const cleanScope = String(scope || 'recent').trim();
+        if (!cleanScope || cleanScope === 'recent') {
+            return logsCache;
+        }
+        if (cleanScope === 'all') {
+            let archived = [];
+            if (fs.existsSync(LOGS_ARCHIVE_DIR)) {
+                try {
+                    const files = fs.readdirSync(LOGS_ARCHIVE_DIR)
+                        .filter(f => /^\d{4}-\d{2}\.json$/.test(f))
+                        .sort((a, b) => b.localeCompare(a));
+                    for (const file of files) {
+                        const monthKey = file.slice(0, 7);
+                        archived = archived.concat(this.readArchiveMonth(monthKey));
+                    }
+                } catch (e) {
+                    console.error('[DataStore] 汇总全部归档日志失败', e);
+                }
+            }
+            return mergeLogsById(logsCache, archived);
+        }
+        if (/^\d{4}-\d{2}$/.test(cleanScope)) {
+            const fromCache = logsCache.filter(entry => getLogMonthKey(entry) === cleanScope);
+            const fromArchive = this.readArchiveMonth(cleanScope);
+            return mergeLogsById(fromCache, fromArchive);
+        }
+        return logsCache;
+    }
+
+    addLog(type, detail, studentId = null, studentName = null, operator = '系统', meta = null) {
         const entry = {
             id: `log_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
             time: new Date().toLocaleTimeString('zh-CN', { hour12: false }),
@@ -564,12 +787,78 @@ class DataStore {
             studentName,
             operator
         };
+        if (meta && typeof meta === 'object') {
+            if (meta.ip) {
+                entry.ip = meta.ip;
+            }
+            if (meta.deviceId) {
+                entry.deviceId = String(meta.deviceId).trim();
+            }
+            entry.meta = meta;
+        }
         logsCache.unshift(entry);
-        if (logsCache.length > 2000) {
-            logsCache = logsCache.slice(0, 2000);
+        if (logsCache.length > ACTIVE_LOG_LIMIT) {
+            const overflow = logsCache.slice(ACTIVE_LOG_LIMIT);
+            this.archiveOverflowLogs(overflow);
+            logsCache = logsCache.slice(0, ACTIVE_LOG_LIMIT);
         }
         writeJsonAtomic(LOGS_FILE, { logs: logsCache });
         return entry;
+    }
+
+    getLogById(logId) {
+        if (!logId) return null;
+        const foundInCache = logsCache.find(l => l.id === logId);
+        if (foundInCache) return foundInCache;
+        if (fs.existsSync(LOGS_ARCHIVE_DIR)) {
+            try {
+                const files = fs.readdirSync(LOGS_ARCHIVE_DIR)
+                    .filter(f => /^\d{4}-\d{2}\.json$/.test(f))
+                    .sort((a, b) => b.localeCompare(a));
+                for (const file of files) {
+                    const monthLogs = this.readArchiveMonth(file.slice(0, 7));
+                    const found = monthLogs.find(l => l.id === logId);
+                    if (found) return found;
+                }
+            } catch (e) {
+                console.error('[DataStore] 在归档中查找日志失败', e);
+            }
+        }
+        return null;
+    }
+
+    updateLogById(logId, updater) {
+        if (!logId) return null;
+        const entry = logsCache.find(l => l.id === logId);
+        if (entry) {
+            updater(entry);
+            writeJsonAtomic(LOGS_FILE, { logs: logsCache });
+            return entry;
+        }
+        if (fs.existsSync(LOGS_ARCHIVE_DIR)) {
+            try {
+                const files = fs.readdirSync(LOGS_ARCHIVE_DIR)
+                    .filter(f => /^\d{4}-\d{2}\.json$/.test(f))
+                    .sort((a, b) => b.localeCompare(a));
+                for (const file of files) {
+                    const monthKey = file.slice(0, 7);
+                    const monthLogs = this.readArchiveMonth(monthKey);
+                    const archivedEntry = monthLogs.find(l => l.id === logId);
+                    if (archivedEntry) {
+                        updater(archivedEntry);
+                        this.writeArchiveMonth(monthKey, monthLogs);
+                        return archivedEntry;
+                    }
+                }
+            } catch (e) {
+                console.error('[DataStore] 更新归档日志失败', e);
+            }
+        }
+        return null;
+    }
+
+    getAllLogs() {
+        return logsCache;
     }
 
     getLogs(limit = 100, studentId = null) {

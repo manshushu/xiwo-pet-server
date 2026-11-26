@@ -4,7 +4,10 @@ const dataStore = require('../services/data-store');
 const aiReview = require('../services/ai-review');
 const broadcaster = require('../ws/broadcaster');
 const { studentActionCooldownMiddleware } = require('../services/action-limiter');
+const { getClientIp, getClientDeviceId, isDefaultStudentPassword } = require('../services/security-helper');
 const { ACCESSORIES_CATALOG } = require('../public/shared/js/skins-catalog');
+
+const DAILY_OUTFIT_LIKE_LIMIT = 10;
 
 const OFFICIAL_ACCESSORIES = Object.fromEntries(
     ACCESSORIES_CATALOG.map(a => [a.id, { name: a.name, price: Number(a.price) || 0, slot: a.slot }])
@@ -93,7 +96,8 @@ router.post('/submit', async (req, res) => {
             `装扮「${name.trim()}」未通过AI预审: ${reviewResult.reason}`,
             student.id,
             student.displayName,
-            'AI预审员'
+            'AI预审员',
+            { ip: getClientIp(req), deviceId: getClientDeviceId(req) }
         );
         return res.status(400).json({
             success: false,
@@ -134,7 +138,8 @@ router.post('/submit', async (req, res) => {
         `提交了新装扮作品「${newOutfit.name}」，AI预审已通过(${reviewResult.score}分)，等待教师审核`,
         student.id,
         student.displayName,
-        student.displayName
+        student.displayName,
+        { ip: getClientIp(req), deviceId: getClientDeviceId(req), outfitId: newOutfit.id, outfitName: newOutfit.name }
     );
 
     broadcaster.broadcastClassState();
@@ -164,6 +169,24 @@ router.post('/like', (req, res) => {
     if (currentStudent.status === 'frozen') {
         return res.status(403).json({ success: false, message: '该账号已被教师暂停使用，无法点赞' });
     }
+    const defaultPwd = dataStore.getConfig().defaultStudentPassword || '123';
+    if (isDefaultStudentPassword(currentStudent, defaultPwd)) {
+        return res.status(403).json({
+            success: false,
+            code: 'MUST_CHANGE_PASSWORD',
+            message: '请先修改初始密码后再进行点赞操作'
+        });
+    }
+
+    const todayKey = new Date().toISOString().slice(0, 10);
+    const prevLikeDate = currentStudent.pet?.dailyLikeDate;
+    const likeCountToday = prevLikeDate === todayKey ? (Number(currentStudent.pet?.dailyLikeCount) || 0) : 0;
+    if (likeCountToday >= DAILY_OUTFIT_LIKE_LIMIT) {
+        return res.status(400).json({
+            success: false,
+            message: `每天最多可为 ${DAILY_OUTFIT_LIKE_LIMIT} 个装扮作品点赞哦！`
+        });
+    }
 
     const { outfitId } = req.body;
     const outfit = dataStore.getOutfitById(outfitId);
@@ -182,6 +205,15 @@ router.post('/like', (req, res) => {
         o.likedUserIds.push(studentId);
     });
 
+    // 记录当前学生今日点赞次数
+    dataStore.updateStudent(studentId, s => {
+        if (s.pet.dailyLikeDate !== todayKey) {
+            s.pet.dailyLikeDate = todayKey;
+            s.pet.dailyLikeCount = 0;
+        }
+        s.pet.dailyLikeCount = (Number(s.pet.dailyLikeCount) || 0) + 1;
+    });
+
     // 给作者奖励 2 个课堂币
     const author = dataStore.updateStudent(outfit.authorId, a => {
         a.pet.coins += 2;
@@ -192,7 +224,16 @@ router.post('/like', (req, res) => {
         `为 ${outfit.authorName} 的装扮「${outfit.name}」点赞，作者获得 2 课堂币`,
         currentStudent.id,
         currentStudent.displayName,
-        currentStudent.displayName
+        currentStudent.displayName,
+        {
+            ip: getClientIp(req),
+            deviceId: getClientDeviceId(req),
+            outfitId: outfit.id,
+            outfitName: outfit.name,
+            targetStudentId: outfit.authorId,
+            targetStudentName: outfit.authorName,
+            targetCoinsGain: 2
+        }
     );
 
     // 广播点赞鼓励

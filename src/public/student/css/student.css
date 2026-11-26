@@ -590,6 +590,10 @@ body {
     display: flex;
 }
 
+#modal-password {
+    z-index: 1100;
+}
+
 .modal-box {
     background: var(--bg-canvas);
     border: 4px solid #FFFFFF;

@@ -7,6 +7,13 @@ class TeacherApp {
         this.selectedStudentIds = new Set();
         this.currentActiveStudent = null;
         this.ws = null;
+        this.wsReconnectTimer = null;
+        this.wsHeartbeatTimer = null;
+        this.wsPongTimeout = null;
+        this.hasConnectedWsOnce = false;
+        this.isRedirectingToLogin = false;
+        this.lastResumeSyncAt = 0;
+        this.isSyncingState = false;
         this.countdownTimer = null;
         this.remainingSeconds = null;
 
@@ -14,22 +21,63 @@ class TeacherApp {
     }
 
     async init() {
+        this.bindLifecycleEvents();
+        this.bindShortcuts();
         await Promise.all([this.fetchData(), this.fetchClasses()]);
+        if (this.isRedirectingToLogin) return;
         this.initWebSocket();
         this.renderGrid();
-        this.bindShortcuts();
+    }
+
+    handleAuthExpired(message) {
+        if (this.isRedirectingToLogin) return;
+        this.isRedirectingToLogin = true;
+        this.stopWsHeartbeat();
+        if (this.wsReconnectTimer) {
+            clearTimeout(this.wsReconnectTimer);
+            this.wsReconnectTimer = null;
+        }
+        this.showToast(message || '登录状态已失效，正在前往登录页...', 'error');
+        setTimeout(() => {
+            window.location.replace('/teacher/login.html');
+        }, 400);
+    }
+
+    async apiFetch(url, options = {}) {
+        const { timeoutMs = 12000, silentError = false, ...fetchOpts } = options;
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+        try {
+            const res = await fetch(url, {
+                ...fetchOpts,
+                credentials: 'same-origin',
+                cache: 'no-store',
+                signal: controller.signal
+            });
+            clearTimeout(timer);
+
+            const data = await res.json().catch(() => ({}));
+            if (res.status === 401 || res.status === 403) {
+                this.handleAuthExpired(data?.message);
+                return { ok: false, status: res.status, authExpired: true, data };
+            }
+            return { ok: res.ok, status: res.status, data };
+        } catch (error) {
+            clearTimeout(timer);
+            console.error(`[TeacherApp] 请求失败 (${url}):`, error);
+            if (!silentError) {
+                this.showToast('网络连接异常或响应超时，请稍后重试', 'error');
+            }
+            return { ok: false, networkError: true, error };
+        }
     }
 
     async fetchClasses() {
-        try {
-            const res = await fetch('/api/teacher/classes');
-            const data = await res.json();
-            if (data.success && Array.isArray(data.classes)) {
-                this.availableClasses = data.classes;
-                this.renderClassOptions(data.currentClassName);
-            }
-        } catch (err) {
-            console.error('[TeacherApp] 获取班级列表失败:', err);
+        const { ok, data } = await this.apiFetch('/api/teacher/classes', { silentError: true });
+        if (ok && data.success && Array.isArray(data.classes)) {
+            this.availableClasses = data.classes;
+            this.renderClassOptions(data.currentClassName);
         }
     }
 
@@ -45,50 +93,41 @@ class TeacherApp {
 
     async switchClass(className) {
         if (!className || className === this.config?.className) return;
-        try {
-            const res = await fetch('/api/teacher/switch-class', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ className })
-            });
-            const data = await res.json();
-            if (data.success) {
-                this.students = data.students || [];
-                this.config = data.config || this.config;
-                this.selectedStudentIds.clear();
-                this.updateHeaderState();
-                this.updateTotalCount();
-                this.renderGrid();
-                this.showToast(`已切换至 ${data.className}（${this.students.length}人）`);
-            } else {
-                this.showToast(data.message || '切换班级失败', 'error');
-                this.renderClassOptions(this.config?.className);
+        const { ok, authExpired, networkError, data } = await this.apiFetch('/api/teacher/switch-class', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ className })
+        });
+        if (ok && data.success) {
+            this.students = data.students || [];
+            this.config = data.config || this.config;
+            this.selectedStudentIds.clear();
+            this.updateHeaderState();
+            this.updateTotalCount();
+            this.renderGrid();
+            this.showToast(`已切换至 ${data.className}（${this.students.length}人）`);
+        } else {
+            if (!authExpired && !networkError) {
+                this.showToast(data?.message || '切换班级失败', 'error');
             }
-        } catch (err) {
-            console.error('[TeacherApp] 切换班级失败:', err);
             this.renderClassOptions(this.config?.className);
         }
     }
 
     // ── 数据拉取 ──────────────────────────────────────────────
-    async fetchData() {
-        try {
-            const res = await fetch('/api/teacher/students');
-            if (res.status === 403) {
-                window.location.replace('/teacher/login.html');
-                return;
-            }
-            const data = await res.json();
-            if (data.success) {
-                this.students = data.students || [];
-                this.permissions = data.permissions || {};
-                this.config = data.config || {};
-                this.updateHeaderState();
-                this.updateTotalCount();
-            }
-        } catch (err) {
-            console.error('[TeacherApp] 获取数据失败:', err);
+    async fetchData(options = {}) {
+        const { ok, data } = await this.apiFetch('/api/teacher/students', {
+            silentError: Boolean(options.silentError)
+        });
+        if (ok && data.success) {
+            this.students = data.students || [];
+            this.permissions = data.permissions || {};
+            this.config = data.config || {};
+            this.updateHeaderState();
+            this.updateTotalCount();
+            return true;
         }
+        return false;
     }
 
     updateTotalCount() {
@@ -127,28 +166,162 @@ class TeacherApp {
 
     // ── WebSocket 实时通信 ──────────────────────────────────────
     initWebSocket() {
+        if (this.isRedirectingToLogin) return;
+        if (this.wsReconnectTimer) {
+            clearTimeout(this.wsReconnectTimer);
+            this.wsReconnectTimer = null;
+        }
+        if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) {
+            return;
+        }
+
         const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
         const wsUrl = `${protocol}//${location.host}/ws?role=teacher`;
-        this.ws = new WebSocket(wsUrl);
+        const ws = new WebSocket(wsUrl);
+        this.ws = ws;
 
-        this.ws.onopen = () => {
+        ws.onopen = () => {
+            if (this.ws !== ws) return;
             console.log('[WebSocket] 教师端连接成功');
+            if (this.wsPongTimeout) {
+                clearTimeout(this.wsPongTimeout);
+                this.wsPongTimeout = null;
+            }
+            this.startWsHeartbeat();
             this.setTicker('教师机连接成功 · 局域网实时交互链路就绪');
+            if (this.hasConnectedWsOnce) {
+                this.syncLatestState();
+            }
+            this.hasConnectedWsOnce = true;
         };
 
-        this.ws.onmessage = (event) => {
+        ws.onmessage = (event) => {
             try {
                 const msg = JSON.parse(event.data);
+                if (msg.type === 'pong') {
+                    if (this.wsPongTimeout) {
+                        clearTimeout(this.wsPongTimeout);
+                        this.wsPongTimeout = null;
+                    }
+                    return;
+                }
                 this.handleWsMessage(msg);
             } catch (e) {
                 console.error('[WebSocket] 解析消息异常', e);
             }
         };
 
-        this.ws.onclose = () => {
+        ws.onclose = () => {
+            if (this.ws !== ws) return;
+            this.stopWsHeartbeat();
+            if (this.wsPongTimeout) {
+                clearTimeout(this.wsPongTimeout);
+                this.wsPongTimeout = null;
+            }
             console.warn('[WebSocket] 连接断开，3秒后重连...');
-            setTimeout(() => this.initWebSocket(), 3000);
+            if (!this.isRedirectingToLogin && !this.wsReconnectTimer) {
+                this.wsReconnectTimer = setTimeout(() => {
+                    this.wsReconnectTimer = null;
+                    this.initWebSocket();
+                }, 3000);
+            }
         };
+
+        ws.onerror = (err) => {
+            console.warn('[WebSocket] 连接异常:', err);
+            try {
+                if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
+                    ws.close();
+                }
+            } catch {}
+        };
+    }
+
+    startWsHeartbeat() {
+        this.stopWsHeartbeat();
+        this.wsHeartbeatTimer = setInterval(() => {
+            if (document.visibilityState !== 'visible') return;
+            this.sendWsPing(5000);
+        }, 25000);
+    }
+
+    stopWsHeartbeat() {
+        if (this.wsHeartbeatTimer) {
+            clearInterval(this.wsHeartbeatTimer);
+            this.wsHeartbeatTimer = null;
+        }
+    }
+
+    sendWsPing(timeoutMs = 5000) {
+        if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return false;
+        try {
+            this.ws.send(JSON.stringify({ type: 'ping' }));
+            if (this.wsPongTimeout) clearTimeout(this.wsPongTimeout);
+            const targetWs = this.ws;
+            this.wsPongTimeout = setTimeout(() => {
+                this.wsPongTimeout = null;
+                if (this.ws === targetWs) {
+                    console.warn('[WebSocket] 心跳超时，主动断开重连');
+                    try { targetWs.close(); } catch {}
+                }
+            }, timeoutMs);
+            return true;
+        } catch {
+            try { this.ws.close(); } catch {}
+            return false;
+        }
+    }
+
+    probeWsLiveness() {
+        if (this.isRedirectingToLogin) return;
+        if (!this.ws || this.ws.readyState === WebSocket.CLOSED || this.ws.readyState === WebSocket.CLOSING) {
+            this.initWebSocket();
+            return;
+        }
+        if (this.ws.readyState === WebSocket.OPEN) {
+            this.sendWsPing(3000);
+        }
+    }
+
+    async syncLatestState() {
+        if (this.isRedirectingToLogin || this.isSyncingState) return;
+        this.isSyncingState = true;
+        try {
+            const ok = await this.fetchData({ silentError: true });
+            if (ok && !this.isRedirectingToLogin) {
+                this.renderGrid();
+            }
+        } finally {
+            this.isSyncingState = false;
+        }
+    }
+
+    handlePageResume() {
+        if (this.isRedirectingToLogin) return;
+        const now = Date.now();
+        if (now - this.lastResumeSyncAt < 1500) return;
+        this.lastResumeSyncAt = now;
+        this.probeWsLiveness();
+        this.syncLatestState();
+    }
+
+    bindLifecycleEvents() {
+        document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState === 'visible') {
+                this.handlePageResume();
+            }
+        });
+        window.addEventListener('pageshow', () => {
+            this.handlePageResume();
+        });
+        window.addEventListener('focus', () => {
+            if (document.visibilityState === 'visible') {
+                this.handlePageResume();
+            }
+        });
+        window.addEventListener('online', () => {
+            this.handlePageResume();
+        });
     }
 
     handleWsMessage(msg) {
@@ -192,6 +365,25 @@ class TeacherApp {
 
         if (type === 'praise_bullet') {
             this.setTicker(`🌟 ${data.fromName} 向 ${data.toName} 送出了鼓励: ${data.emoji}`);
+        }
+
+        if (type === 'homework_unlock_update') {
+            const student = this.students.find(s => s.id === Number(data.studentId));
+            if (student) {
+                student.homeworkUnlock = data.unlock || null;
+                this.renderGrid();
+            }
+            if (data.unlock && data.displayName) {
+                const label = data.unlock.level === 'excellent' ? '作业优秀并解锁自由活动' : '作业合格并解锁自由活动';
+                this.setTicker(`✅ ${data.displayName} ${label}`);
+            }
+        }
+
+        if (type === 'homework_excellent') {
+            const name = data?.displayName || '同学';
+            const tip = data?.feedback ? `（${data.feedback}）` : '';
+            this.setTicker(`🌟 表扬 ${name} 作业获评优秀！${tip}`);
+            this.showToast(`🌟 作业优秀表扬：${name} ${tip}`, 'excellent');
         }
 
         if (type === 'pet_animation') {
@@ -274,6 +466,10 @@ class TeacherApp {
             const ribbonsHtml = Array.isArray(student.honorBadges) && student.honorBadges.length > 0
                 ? `<div class="honor-ribbons">${student.honorBadges.slice(0, 2).map(b => `<span class="honor-ribbon top-${b.rank}">${b.label}</span>`).join('')}</div>`
                 : '';
+            const unlock = student.homeworkUnlock;
+            const hwUnlockHtml = unlock
+                ? `<span class="hw-unlock-badge ${unlock.level === 'excellent' ? 'excellent' : ''}" title="${this.escapeHtml(unlock.reason || '作业已检查通过')}">${unlock.level === 'excellent' ? '🌟 作业优秀' : '✅ 作业解锁'}</span>`
+                : '';
 
             let fullnessColor = '#10b981';
             if (pet.fullness < 25) fullnessColor = '#ef4444';
@@ -299,7 +495,7 @@ class TeacherApp {
                     </div>
 
                     <div class="card-title-row" style="flex-direction:column; align-items:center; gap:3px;">
-                        <div style="display:flex; flex-wrap:wrap; justify-content:center; gap:3px;">${rankHtml}${titleHtml}</div>
+                        <div style="display:flex; flex-wrap:wrap; justify-content:center; gap:3px;">${rankHtml}${titleHtml}${hwUnlockHtml}</div>
                         ${ribbonsHtml}
                     </div>
 
@@ -385,42 +581,39 @@ class TeacherApp {
         const ids = Array.from(this.selectedStudentIds);
         if (ids.length === 0) return;
 
-        try {
-            const res = await fetch('/api/teacher/score', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    studentIds: ids,
-                    coinsDelta,
-                    fullnessDelta,
-                    reason
-                })
-            });
-            const data = await res.json();
-            if (data.success) {
-                this.setTicker(`成功为 ${data.count} 名学生记录表现: ${reason} (${coinsDelta > 0 ? '+' : ''}${coinsDelta}币)`);
-                this.clearSelection();
+        const { ok, authExpired, networkError, data } = await this.apiFetch('/api/teacher/score', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                studentIds: ids,
+                coinsDelta,
+                fullnessDelta,
+                reason
+            })
+        });
+        if (ok && data.success) {
+            this.setTicker(`成功为 ${data.count} 名学生记录表现: ${reason} (${coinsDelta > 0 ? '+' : ''}${coinsDelta}币)`);
+            this.clearSelection();
+            if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+                await this.syncLatestState();
             }
-        } catch (err) {
-            console.error('[TeacherApp] 打分失败:', err);
+        } else if (!authExpired && !networkError) {
+            this.showToast(data?.message || '操作失败，请重试', 'error');
         }
     }
 
     // ── 模式切换 ──────────────────────────────────────────────
     async switchMode(mode, durationSeconds = 0) {
-        try {
-            const res = await fetch('/api/teacher/mode', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ mode, durationSeconds })
-            });
-            const data = await res.json();
-            if (data.success) {
-                this.permissions = data.permissions;
-                this.updateHeaderState();
-            }
-        } catch (err) {
-            console.error('[TeacherApp] 切换模式失败:', err);
+        const { ok, authExpired, networkError, data } = await this.apiFetch('/api/teacher/mode', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ mode, durationSeconds })
+        });
+        if (ok && data.success) {
+            this.permissions = data.permissions;
+            this.updateHeaderState();
+        } else if (!authExpired && !networkError) {
+            this.showToast(data?.message || '切换模式失败，请重试', 'error');
         }
     }
 
@@ -476,68 +669,66 @@ class TeacherApp {
         const container = document.getElementById('outfit-review-list');
         container.innerHTML = '<div style="text-align:center; padding:20px;">加载待审装扮中...</div>';
 
-        try {
-            const res = await fetch('/api/teacher/outfits/pending');
-            const data = await res.json();
-            const outfits = data.outfits || [];
-
-            this.updatePendingOutfitsBadge(outfits.length);
-
-            if (outfits.length === 0) {
-                container.innerHTML = '<div style="text-align:center; color:var(--text-muted); padding:30px;">暂无待审核装扮作品</div>';
-                return;
+        const { ok, authExpired, networkError, data } = await this.apiFetch('/api/teacher/outfits/pending', { silentError: true });
+        if (!ok || !data.success) {
+            if (!authExpired) {
+                container.innerHTML = `<div style="color:var(--danger); text-align:center;">${this.escapeHtml(data?.message || (networkError ? '网络异常，加载失败' : '加载失败'))}</div>`;
             }
+            return;
+        }
+        const outfits = data.outfits || [];
 
-            let html = '';
-            outfits.forEach(o => {
-                const comp = o.components || {};
-                const aiResult = o.aiReviewResult || {};
-                html += `
-                    <div class="outfit-review-item" id="review-item-${o.id}">
-                        <div class="outfit-preview-box">
-                            ${window.PetRenderer.renderSvg(comp.skinId, comp.accessories, comp.colorHue, 90)}
+        this.updatePendingOutfitsBadge(outfits.length);
+
+        if (outfits.length === 0) {
+            container.innerHTML = '<div style="text-align:center; color:var(--text-muted); padding:30px;">暂无待审核装扮作品</div>';
+            return;
+        }
+
+        let html = '';
+        outfits.forEach(o => {
+            const comp = o.components || {};
+            const aiResult = o.aiReviewResult || {};
+            html += `
+                <div class="outfit-review-item" id="review-item-${o.id}">
+                    <div class="outfit-preview-box">
+                        ${window.PetRenderer.renderSvg(comp.skinId, comp.accessories, comp.colorHue, 90)}
+                    </div>
+                    <div class="outfit-detail-box">
+                        <div style="font-weight:800; font-size:15px; color:var(--text-main);">${o.name}</div>
+                        <div style="font-size:12px; color:var(--text-muted);">
+                            作者: <strong>${o.authorName}</strong> (${o.authorUsername}) · 提交时间: ${new Date(o.publishedAt).toLocaleTimeString()}
                         </div>
-                        <div class="outfit-detail-box">
-                            <div style="font-weight:800; font-size:15px; color:var(--text-main);">${o.name}</div>
-                            <div style="font-size:12px; color:var(--text-muted);">
-                                作者: <strong>${o.authorName}</strong> (${o.authorUsername}) · 提交时间: ${new Date(o.publishedAt).toLocaleTimeString()}
-                            </div>
-                            <div class="ai-badge">
-                                🤖 AI预审: ${aiResult.reason || '合规'} (${aiResult.score || 90}分)
-                            </div>
-                            <div style="display:flex; gap:8px; margin-top:8px;">
-                                <button class="score-btn btn-plus" onclick="window.teacherApp.submitOutfitReview('${o.id}', 'approve')">
-                                    ✓ 批准上架
-                                </button>
-                                <button class="score-btn btn-minus" onclick="window.teacherApp.submitOutfitReview('${o.id}', 'reject')">
-                                    ✗ 退回修改
-                                </button>
-                            </div>
+                        <div class="ai-badge">
+                            🤖 AI预审: ${aiResult.reason || '合规'} (${aiResult.score || 90}分)
+                        </div>
+                        <div style="display:flex; gap:8px; margin-top:8px;">
+                            <button class="score-btn btn-plus" onclick="window.teacherApp.submitOutfitReview('${o.id}', 'approve')">
+                                ✓ 批准上架
+                            </button>
+                            <button class="score-btn btn-minus" onclick="window.teacherApp.submitOutfitReview('${o.id}', 'reject')">
+                                ✗ 退回修改
+                            </button>
                         </div>
                     </div>
-                `;
-            });
-            container.innerHTML = html;
-        } catch (e) {
-            container.innerHTML = '<div style="color:var(--danger); text-align:center;">加载失败</div>';
-        }
+                </div>
+            `;
+        });
+        container.innerHTML = html;
     }
 
     async submitOutfitReview(outfitId, action) {
-        try {
-            const res = await fetch('/api/teacher/outfits/review', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ outfitId, action })
-            });
-            const data = await res.json();
-            if (data.success) {
-                const item = document.getElementById(`review-item-${outfitId}`);
-                if (item) item.remove();
-                this.openOutfitReviewModal();
-            }
-        } catch (e) {
-            console.error('审核处理失败', e);
+        const { ok, authExpired, networkError, data } = await this.apiFetch('/api/teacher/outfits/review', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ outfitId, action })
+        });
+        if (ok && data.success) {
+            const item = document.getElementById(`review-item-${outfitId}`);
+            if (item) item.remove();
+            this.openOutfitReviewModal();
+        } else if (!authExpired && !networkError) {
+            this.showToast(data?.message || '审核处理失败，请重试', 'error');
         }
     }
 
@@ -601,39 +792,43 @@ class TeacherApp {
     }
 
     async pickFinalRandomStudent() {
-        try {
-            const res = await fetch('/api/teacher/random-pick', { method: 'POST' });
-            const data = await res.json();
-            if (data.success) {
-                this.randomSelectedStudent = data.student;
-                this.renderRandomStage(data.student, 138, true);
-            }
-        } catch (e) {
-            console.error('随机抽取失败', e);
+        const { ok, authExpired, networkError, data } = await this.apiFetch('/api/teacher/random-pick', { method: 'POST' });
+        if (ok && data.success) {
+            this.randomSelectedStudent = data.student;
+            this.renderRandomStage(data.student, 138, true);
+        } else if (!authExpired && !networkError) {
+            this.showToast(data?.message || '随机抽取失败，请重试', 'error');
         }
     }
 
     async rewardRandomPick(coins = 2) {
         if (!this.randomSelectedStudent) return;
-        await this.applySingleScore(this.randomSelectedStudent.id, coins, 5, '随机提问精彩作答');
-        this.closeModal('modal-random-picker');
+        const ok = await this.applySingleScore(this.randomSelectedStudent.id, coins, 5, '随机提问精彩作答');
+        if (ok) {
+            this.closeModal('modal-random-picker');
+        }
     }
 
     async applySingleScore(studentId, coinsDelta, fullnessDelta, reason) {
-        try {
-            await fetch('/api/teacher/score', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    studentIds: [studentId],
-                    coinsDelta,
-                    fullnessDelta,
-                    reason
-                })
-            });
-        } catch (e) {
-            console.error('打分失败', e);
+        const { ok, authExpired, networkError, data } = await this.apiFetch('/api/teacher/score', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                studentIds: [studentId],
+                coinsDelta,
+                fullnessDelta,
+                reason
+            })
+        });
+        if (ok && data.success) {
+            if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
+                await this.syncLatestState();
+            }
+            return true;
+        } else if (!authExpired && !networkError) {
+            this.showToast(data?.message || '打分失败，请重试', 'error');
         }
+        return false;
     }
 
     // ── 单个学生操作 ──────────────────────────────────────────
@@ -663,26 +858,69 @@ class TeacherApp {
         const freezeBtn = document.getElementById('btn-toggle-freeze');
         freezeBtn.textContent = student.status === 'frozen' ? '▶️ 恢复账号' : '⏸️ 暂停账号';
 
+        const unlockRow = document.getElementById('single-student-unlock-row');
+        const unlockText = document.getElementById('single-student-unlock-text');
+        if (unlockRow && unlockText) {
+            if (student.homeworkUnlock) {
+                unlockRow.style.display = 'block';
+                const label = student.homeworkUnlock.level === 'excellent' ? '🌟 作业优秀（已解锁自由活动）' : '✅ 作业合格（已解锁自由活动）';
+                unlockText.textContent = label;
+            } else {
+                unlockRow.style.display = 'none';
+            }
+        }
+
         this.openModal('modal-single-student');
+    }
+
+    async revokeSingleHomeworkUnlock() {
+        if (!this.currentActiveStudent) return;
+        const { ok, authExpired, networkError, data } = await this.apiFetch('/api/teacher/homework-unlock/revoke', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ studentId: this.currentActiveStudent.id })
+        });
+        if (ok && data.success) {
+            this.currentActiveStudent.homeworkUnlock = null;
+            this.closeModal('modal-single-student');
+            this.renderGrid();
+            this.showToast(`已收回 ${this.currentActiveStudent.displayName} 的作业解锁权限`);
+        } else if (!authExpired && !networkError) {
+            this.showToast(data?.message || '收回作业解锁失败，请重试', 'error');
+        }
+    }
+
+    async revokeAllHomeworkUnlocks() {
+        if (!confirm('确定收回全班通过作业检查解锁的个人自由活动权限吗？')) return;
+        const { ok, authExpired, networkError, data } = await this.apiFetch('/api/teacher/homework-unlock/revoke', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ all: true })
+        });
+        if (ok && data.success) {
+            this.students.forEach(s => { s.homeworkUnlock = null; });
+            this.renderGrid();
+            this.setTicker(`🔒 已收回全班作业个人自由活动权限（涉及 ${data.clearedCount || 0} 人）`);
+            this.showToast(`已收回全班作业解锁权限（${data.clearedCount || 0} 人）`);
+        } else if (!authExpired && !networkError) {
+            this.showToast(data?.message || '一键收回作业解锁失败，请重试', 'error');
+        }
     }
 
     async saveStudentName() {
         if (!this.currentActiveStudent) return;
         const newName = document.getElementById('input-edit-name').value;
-        try {
-            const res = await fetch('/api/teacher/student/update-name', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ studentId: this.currentActiveStudent.id, displayName: newName })
-            });
-            const data = await res.json();
-            if (data.success) {
-                this.currentActiveStudent.displayName = data.student.displayName;
-                this.closeModal('modal-single-student');
-                this.renderGrid();
-            }
-        } catch (e) {
-            console.error('修改姓名失败', e);
+        const { ok, authExpired, networkError, data } = await this.apiFetch('/api/teacher/student/update-name', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ studentId: this.currentActiveStudent.id, displayName: newName })
+        });
+        if (ok && data.success) {
+            this.currentActiveStudent.displayName = data.student.displayName;
+            this.closeModal('modal-single-student');
+            this.renderGrid();
+        } else if (!authExpired && !networkError) {
+            this.showToast(data?.message || '修改姓名失败，请重试', 'error');
         }
     }
 
@@ -691,60 +929,49 @@ class TeacherApp {
         const switchSelect = document.getElementById('select-switch-pet');
         const skinId = switchSelect ? switchSelect.value : '';
         if (!skinId) return;
-        try {
-            const res = await fetch('/api/teacher/student/switch-pet', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ studentId: this.currentActiveStudent.id, skinId })
-            });
-            const data = await res.json();
-            if (data.success) {
-                const idx = this.students.findIndex(s => s.id === this.currentActiveStudent.id);
-                if (idx !== -1) this.students[idx] = data.student;
-                this.currentActiveStudent = data.student;
-                this.renderGrid();
-                this.openSingleStudentModal(data.student.id);
-            } else {
-                alert(data.message || '更换宠物失败');
-            }
-        } catch (e) {
-            console.error('更换宠物失败', e);
+        const { ok, authExpired, networkError, data } = await this.apiFetch('/api/teacher/student/switch-pet', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ studentId: this.currentActiveStudent.id, skinId })
+        });
+        if (ok && data.success) {
+            const idx = this.students.findIndex(s => s.id === this.currentActiveStudent.id);
+            if (idx !== -1) this.students[idx] = data.student;
+            this.currentActiveStudent = data.student;
+            this.renderGrid();
+            this.openSingleStudentModal(data.student.id);
+        } else if (!authExpired && !networkError) {
+            this.showToast(data?.message || '更换宠物失败，请重试', 'error');
         }
     }
 
     async resetPassword() {
         if (!this.currentActiveStudent) return;
-        try {
-            const res = await fetch('/api/teacher/student/reset-pwd', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ studentId: this.currentActiveStudent.id, newPassword: '123' })
-            });
-            const data = await res.json();
-            if (data.success) {
-                alert(`已将密码重置为 123`);
-            }
-        } catch (e) {
-            console.error('重置密码失败', e);
+        const { ok, authExpired, networkError, data } = await this.apiFetch('/api/teacher/student/reset-pwd', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ studentId: this.currentActiveStudent.id, newPassword: '123' })
+        });
+        if (ok && data.success) {
+            alert(`已将密码重置为 123`);
+        } else if (!authExpired && !networkError) {
+            this.showToast(data?.message || '重置密码失败，请重试', 'error');
         }
     }
 
     async toggleFreeze() {
         if (!this.currentActiveStudent) return;
-        try {
-            const res = await fetch('/api/teacher/student/toggle-freeze', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ studentId: this.currentActiveStudent.id })
-            });
-            const data = await res.json();
-            if (data.success) {
-                this.currentActiveStudent.status = data.status;
-                this.closeModal('modal-single-student');
-                this.renderGrid();
-            }
-        } catch (e) {
-            console.error('冻结状态变更失败', e);
+        const { ok, authExpired, networkError, data } = await this.apiFetch('/api/teacher/student/toggle-freeze', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ studentId: this.currentActiveStudent.id })
+        });
+        if (ok && data.success) {
+            this.currentActiveStudent.status = data.status;
+            this.closeModal('modal-single-student');
+            this.renderGrid();
+        } else if (!authExpired && !networkError) {
+            this.showToast(data?.message || '冻结状态变更失败，请重试', 'error');
         }
     }
 
@@ -762,58 +989,266 @@ class TeacherApp {
             return;
         }
 
-        try {
-            const res = await fetch('/api/teacher/batch-create', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ rosterText: text, resetAll })
-            });
-            const data = await res.json();
-            if (data.success) {
-                alert(`名单导入成功，班级现有 ${data.total} 名学生！`);
-                this.closeModal('modal-roster');
-                await this.fetchData();
-                this.renderGrid();
-            }
-        } catch (e) {
-            console.error('导入失败', e);
+        const { ok, authExpired, networkError, data } = await this.apiFetch('/api/teacher/batch-create', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ rosterText: text, resetAll })
+        });
+        if (ok && data.success) {
+            alert(`名单导入成功，班级现有 ${data.total} 名学生！`);
+            this.closeModal('modal-roster');
+            await this.fetchData();
+            this.renderGrid();
+        } else if (!authExpired && !networkError) {
+            this.showToast(data?.message || '导入失败，请重试', 'error');
         }
     }
 
-    // ── 日志查看 ──────────────────────────────────────────────
+    // ── 日志查看与资产追缴 ─────────────────────────────────────
     async openLogsModal() {
         this.openModal('modal-logs');
+        this.selectedAuditLogIds = new Set();
+
+        const studentSelect = document.getElementById('audit-filter-student');
+        if (studentSelect && Array.isArray(this.students)) {
+            const currentVal = studentSelect.value;
+            let opts = '<option value="">全部学生</option>';
+            this.students.forEach(s => {
+                opts += `<option value="${s.id}">${this.escapeHtml(s.displayName)}</option>`;
+            });
+            studentSelect.innerHTML = opts;
+            studentSelect.value = currentVal || '';
+        }
+
+        await this.loadAuditLogs();
+    }
+
+    updateAuditSelectedCount() {
+        const el = document.getElementById('audit-selected-count');
+        if (el) el.textContent = String(this.selectedAuditLogIds ? this.selectedAuditLogIds.size : 0);
+    }
+
+    toggleAuditLogSelect(logId, checked) {
+        if (!this.selectedAuditLogIds) this.selectedAuditLogIds = new Set();
+        if (checked) {
+            this.selectedAuditLogIds.add(logId);
+        } else {
+            this.selectedAuditLogIds.delete(logId);
+        }
+        this.updateAuditSelectedCount();
+    }
+
+    toggleSelectAllRecoverable() {
+        const boxes = document.querySelectorAll('.audit-log-checkbox');
+        if (!boxes.length) return;
+        const allChecked = Array.from(boxes).every(cb => cb.checked);
+        if (!this.selectedAuditLogIds) this.selectedAuditLogIds = new Set();
+        boxes.forEach(cb => {
+            cb.checked = !allChecked;
+            if (!allChecked) {
+                this.selectedAuditLogIds.add(cb.dataset.logId);
+            } else {
+                this.selectedAuditLogIds.delete(cb.dataset.logId);
+            }
+        });
+        this.updateAuditSelectedCount();
+    }
+
+    populateAuditMonthOptions(months = []) {
+        const select = document.getElementById('audit-filter-month');
+        if (!select) return;
+        const prevVal = select.value || 'recent';
+        const options = ['<option value="recent">近期记录（主日志）</option>'];
+        for (const m of (months || [])) {
+            const safeM = this.escapeHtml(m);
+            options.push(`<option value="${safeM}">${safeM} 归档</option>`);
+        }
+        options.push('<option value="all">全部历史</option>');
+        select.innerHTML = options.join('');
+        const exists = Array.from(select.options).some(opt => opt.value === prevVal);
+        select.value = exists ? prevVal : 'recent';
+    }
+
+    populateAuditDeviceOptions(deviceSummary = {}) {
+        const select = document.getElementById('audit-filter-device');
+        if (!select) return;
+        const prevVal = select.value || '';
+        const devices = Array.isArray(deviceSummary.devices) ? deviceSummary.devices : [];
+        const noDeviceCount = Number(deviceSummary.noDeviceCount) || 0;
+        const multiDeviceCount = Number(deviceSummary.multiDeviceCount) || 0;
+        const multiLogTotal = Number(deviceSummary.multiLogTotal) || 0;
+
+        const options = ['<option value="">全部设备码</option>'];
+        if (multiDeviceCount > 0) {
+            options.push(`<option value="__multi_student__">多人共用设备 (${multiDeviceCount}台·${multiLogTotal}条)</option>`);
+        }
+        for (const dev of devices) {
+            const label = `${dev.shortId} (${dev.studentCount}人·${dev.logCount}条)${dev.isMultiStudent ? ' [同机多号]' : ''}`;
+            options.push(`<option value="${this.escapeHtml(dev.deviceId)}">${this.escapeHtml(label)}</option>`);
+        }
+        if (noDeviceCount > 0) {
+            options.push(`<option value="__no_device__">无设备码 (${noDeviceCount}条)</option>`);
+        }
+        select.innerHTML = options.join('');
+        const exists = Array.from(select.options).some(opt => opt.value === prevVal);
+        select.value = exists ? prevVal : '';
+    }
+
+    toggleAuditDeviceFilter(deviceId) {
+        const select = document.getElementById('audit-filter-device');
+        if (!select || !deviceId) return;
+        select.value = select.value === deviceId ? '' : deviceId;
+        this.loadAuditLogs();
+    }
+
+    async loadAuditLogs() {
         const container = document.getElementById('logs-container');
         container.innerHTML = '<div>正在读取审计流水...</div>';
+        this.selectedAuditLogIds = new Set();
+        this.updateAuditSelectedCount();
 
-        try {
-            const res = await fetch('/api/teacher/logs?limit=80');
-            const data = await res.json();
-            const logs = data.logs || [];
+        const month = document.getElementById('audit-filter-month')?.value || 'recent';
+        const studentId = document.getElementById('audit-filter-student')?.value || '';
+        const deviceId = document.getElementById('audit-filter-device')?.value || '';
+        const type = document.getElementById('audit-filter-type')?.value || 'all';
+        const onlyRecoverable = Boolean(document.getElementById('audit-only-recoverable')?.checked);
+        const onlySuspicious = Boolean(document.getElementById('audit-only-suspicious')?.checked);
 
-            if (logs.length === 0) {
-                container.innerHTML = '<div style="color:var(--text-muted); text-align:center;">暂无日志记录</div>';
-                return;
+        const params = new URLSearchParams({
+            limit: '200',
+            month,
+            type,
+            onlyRecoverable: String(onlyRecoverable),
+            onlySuspicious: String(onlySuspicious)
+        });
+        if (studentId) params.set('studentId', studentId);
+        if (deviceId) params.set('deviceId', deviceId);
+
+        const { ok, authExpired, networkError, data } = await this.apiFetch(`/api/teacher/audit-logs?${params.toString()}`, { silentError: true });
+        if (!ok || !data.success) {
+            if (!authExpired) {
+                container.innerHTML = `<div style="color:var(--danger);">${this.escapeHtml(data?.message || (networkError ? '网络异常，读取失败' : '读取失败'))}</div>`;
             }
+            return;
+        }
+        this.populateAuditMonthOptions(data.availableMonths || []);
+        this.populateAuditDeviceOptions(data.deviceSummary || {});
 
-            let html = '';
-            logs.forEach(l => {
-                const safeTime = this.escapeHtml(l.time);
-                const safeDetail = this.escapeHtml(l.detail);
-                const safeOperator = this.escapeHtml(l.operator || '系统');
-                html += `
-                    <div style="background:#FFFFFF; border:1.5px solid var(--border-card); padding:9px 14px; border-radius:10px; display:flex; justify-content:space-between; align-items:center;">
-                        <div>
-                            <span style="color:#D97706; font-weight:800; margin-right:8px;">[${safeTime}]</span>
-                            <span style="font-weight:600;">${safeDetail}</span>
-                        </div>
+        const logs = data.logs || [];
+
+        if (logs.length === 0) {
+            container.innerHTML = '<div style="color:var(--text-muted); text-align:center; padding:24px;">暂无符合条件的日志记录</div>';
+            return;
+        }
+
+        const activeDeviceFilter = document.getElementById('audit-filter-device')?.value || '';
+        let html = '';
+        logs.forEach(l => {
+            const safeId = this.escapeHtml(l.id);
+            const safeTime = this.escapeHtml(l.time);
+            const safeDate = l.fullTime ? this.escapeHtml(l.fullTime.slice(5, 10)) : '';
+            const safeDetail = this.escapeHtml(l.detail);
+            const safeOperator = this.escapeHtml(l.operator || '系统');
+            const safeIp = l.ip ? this.escapeHtml(l.ip) : '';
+            const rawDeviceId = String(l.deviceId || '').trim();
+            const safeDeviceId = this.escapeHtml(rawDeviceId);
+            const shortDeviceId = rawDeviceId ? this.escapeHtml(l.shortDeviceId || rawDeviceId.slice(0, 6).toUpperCase()) : '';
+            const isHighFreq = Boolean(l.isHighFreq ?? l.isSuspicious);
+            const isMultiDevice = Boolean(l.isMultiDevice);
+
+            const rowBorder = isHighFreq && !l.reverted
+                ? '#FCA5A5'
+                : (isMultiDevice && !l.reverted
+                    ? '#FCD34D'
+                    : (l.reverted ? '#E2E8F0' : 'var(--border-card)'));
+            const rowBg = isHighFreq && !l.reverted
+                ? '#FEF2F2'
+                : (isMultiDevice && !l.reverted
+                    ? '#FFFBEB'
+                    : (l.reverted ? '#F8FAFC' : '#FFFFFF'));
+
+            const studentNamesTip = Array.isArray(l.deviceStudentNames) && l.deviceStudentNames.length > 0
+                ? `：${l.deviceStudentNames.join('、')}`
+                : '';
+            const deviceTitle = rawDeviceId
+                ? `浏览器设备码: ${safeDeviceId}${l.deviceStudentCount ? `（当前范围 ${l.deviceStudentCount} 人${this.escapeHtml(studentNamesTip)}）` : ''}，点击按此设备筛选`
+                : '';
+            const isDeviceActive = Boolean(rawDeviceId && activeDeviceFilter === rawDeviceId);
+            const deviceChip = shortDeviceId
+                ? `<button type="button" class="device-filter-chip${isMultiDevice ? ' is-multi' : ''}${isDeviceActive ? ' is-active' : ''}" onclick="window.teacherApp.toggleAuditDeviceFilter('${safeDeviceId}')" title="${deviceTitle}">${shortDeviceId}${isMultiDevice ? ` · ${l.deviceStudentCount}人` : ''}</button>`
+                : '';
+
+            const ipBadge = safeIp
+                ? `<span style="background:#EFF6FF; color:#1D4ED8; border:1px solid #BFDBFE; padding:1px 6px; border-radius:6px; font-size:11px; font-weight:700; margin-left:6px;">IP:${safeIp}</span>`
+                : '';
+            const suspBadge = isHighFreq && !l.reverted
+                ? `<span style="background:#FEE2E2; color:#B91C1C; padding:1px 6px; border-radius:6px; font-size:11px; font-weight:800; margin-left:6px;">高频异常</span>`
+                : '';
+            const multiBadge = isMultiDevice && !l.reverted
+                ? `<span style="background:#FEF3C7; color:#B45309; border:1px solid #FCD34D; padding:1px 6px; border-radius:6px; font-size:11px; font-weight:800; margin-left:6px;">同机多号</span>`
+                : '';
+
+            let actionHtml = `<span style="font-size:11px; font-weight:700; color:var(--text-muted);">${safeOperator}</span>`;
+            if (l.reverted) {
+                actionHtml = `<span style="font-size:11px; font-weight:700; color:#64748B; background:#E2E8F0; padding:3px 8px; border-radius:6px;">已追缴撤销</span>`;
+            } else if (l.recoverable) {
+                actionHtml = `
+                    <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
                         <span style="font-size:11px; font-weight:700; color:var(--text-muted);">${safeOperator}</span>
+                        <button class="btn-secondary" style="padding:3px 10px; font-size:11px; color:#DC2626; border-color:#FCA5A5; background:#FFF;" onclick="window.teacherApp.revertSingleAuditLog('${safeId}')">撤销追缴</button>
                     </div>
                 `;
-            });
-            container.innerHTML = html;
-        } catch (e) {
-            container.innerHTML = '<div style="color:var(--danger);">读取失败</div>';
+            }
+
+            const checkboxHtml = l.recoverable
+                ? `<input type="checkbox" class="audit-log-checkbox" data-log-id="${safeId}" onchange="window.teacherApp.toggleAuditLogSelect('${safeId}', this.checked)" style="cursor:pointer; flex-shrink:0;">`
+                : `<span style="width:14px; display:inline-block; flex-shrink:0;"></span>`;
+
+            html += `
+                <div style="background:${rowBg}; border:1.5px solid ${rowBorder}; padding:9px 12px; border-radius:10px; display:flex; justify-content:space-between; align-items:center; gap:10px;">
+                    <div style="display:flex; align-items:center; gap:8px; min-width:0;">
+                        ${checkboxHtml}
+                        <div style="line-height:1.45; ${l.reverted ? 'text-decoration:line-through; color:#94A3B8;' : ''}">
+                            <span style="color:#D97706; font-weight:800; margin-right:6px;">[${safeDate ? safeDate + ' ' : ''}${safeTime}]</span>
+                            <span style="font-weight:600;">${safeDetail}</span>
+                            ${deviceChip}${ipBadge}${suspBadge}${multiBadge}
+                        </div>
+                    </div>
+                    ${actionHtml}
+                </div>
+            `;
+        });
+        container.innerHTML = html;
+    }
+
+    async revertSingleAuditLog(logId) {
+        if (!confirm('确认撤销该记录并原路追缴资产吗？')) return;
+        await this.executeRevertLogs([logId]);
+    }
+
+    async batchRevertSelectedLogs() {
+        const ids = Array.from(this.selectedAuditLogIds || []);
+        if (ids.length === 0) {
+            alert('请先勾选需要追缴撤销的消费或互动记录');
+            return;
+        }
+        if (!confirm(`确认批量追缴并撤销选中的 ${ids.length} 条记录吗？`)) return;
+        await this.executeRevertLogs(ids);
+    }
+
+    async executeRevertLogs(logIds) {
+        const { ok, authExpired, networkError, data } = await this.apiFetch('/api/teacher/logs/revert', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ logIds })
+        });
+        if (ok && data.success) {
+            alert(data.message || '追缴成功');
+            await this.loadAuditLogs();
+            await this.fetchData();
+            this.renderGrid();
+        } else if (!authExpired && !networkError) {
+            this.showToast(data?.message || '追缴失败，请重试', 'error');
         }
     }
 
@@ -831,25 +1266,22 @@ class TeacherApp {
         const adoptSelect = document.getElementById('settings-adoption-mode');
         const adoptionMode = adoptSelect ? adoptSelect.value : 'choose';
 
-        try {
-            const res = await fetch('/api/teacher/settings', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    className,
-                    adoptionMode,
-                    newTeacherPassword: newTeacherPassword || undefined
-                })
-            });
-            const data = await res.json();
-            if (data.success) {
-                this.config = data.config;
-                this.updateHeaderState();
-                this.closeModal('modal-settings');
-                alert('设置保存成功');
-            }
-        } catch (e) {
-            console.error('保存设置失败', e);
+        const { ok, authExpired, networkError, data } = await this.apiFetch('/api/teacher/settings', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                className,
+                adoptionMode,
+                newTeacherPassword: newTeacherPassword || undefined
+            })
+        });
+        if (ok && data.success) {
+            this.config = data.config;
+            this.updateHeaderState();
+            this.closeModal('modal-settings');
+            alert('设置保存成功');
+        } else if (!authExpired && !networkError) {
+            this.showToast(data?.message || '保存设置失败，请重试', 'error');
         }
     }
 
@@ -885,23 +1317,36 @@ class TeacherApp {
             .replace(/'/g, '&#39;');
     }
 
+    showToast(message, type = 'info') {
+        let wrap = document.getElementById('teacher-toast-wrap');
+        if (!wrap) {
+            wrap = document.createElement('div');
+            wrap.id = 'teacher-toast-wrap';
+            wrap.className = 'teacher-toast-wrap';
+            document.body.appendChild(wrap);
+        }
+        const el = document.createElement('div');
+        el.className = `teacher-toast ${type}`;
+        el.textContent = message;
+        wrap.appendChild(el);
+        setTimeout(() => {
+            el.remove();
+        }, 4200);
+    }
+
     async giveClassBonus(coins = 10) {
         if (!confirm(`确定为全班活跃学生发放「+${coins} 课堂币」的基础专注奖励吗？`)) return;
-        try {
-            const res = await fetch('/api/teacher/class-bonus', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ coins, reason: '全班守纪与专注基础奖励' })
-            });
-            const data = await res.json();
-            if (data.success) {
-                this.setTicker(`🌟 已为全班 ${data.count} 位同学发放基础奖励 +${data.coins}💰！`);
-                await this.fetchStudents();
-            } else {
-                alert(data.message || '发放失败');
-            }
-        } catch (e) {
-            console.error('全班基础分发放失败', e);
+        const { ok, authExpired, networkError, data } = await this.apiFetch('/api/teacher/class-bonus', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ coins, reason: '全班守纪与专注基础奖励' })
+        });
+        if (ok && data.success) {
+            this.setTicker(`🌟 已为全班 ${data.count} 位同学发放基础奖励 +${data.coins}💰！`);
+            await this.fetchData();
+            this.renderGrid();
+        } else if (!authExpired && !networkError) {
+            this.showToast(data?.message || '发放失败，请重试', 'error');
         }
     }
 
@@ -919,90 +1364,89 @@ class TeacherApp {
 
         listEl.innerHTML = '<div style="text-align:center; padding:26px; color:#64748b;">正在生成荣耀榜单...</div>';
 
-        try {
-            const res = await fetch(`/api/teacher/leaderboard?board=${encodeURIComponent(boardId)}`);
-            const data = await res.json();
-            if (!data.success) return;
-
-            const activeId = data.board?.id || 'honor';
-            this.activeTeacherLbBoard = activeId;
-            this.teacherVisibleBoards = Array.isArray(data.visibleBoards) ? data.visibleBoards : ['honor', 'darkhorse', 'collection', 'popularity'];
-
-            const allTypes = window.LEADERBOARD_TYPES || [];
-            if (tabsEl) {
-                tabsEl.innerHTML = allTypes.map(t =>
-                    `<button class="lb-tab-btn ${t.id === activeId ? 'active' : ''}" onclick="window.teacherApp.loadTeacherLeaderboard('${t.id}')">${t.icon} ${t.name}</button>`
-                ).join('');
+        const { ok, authExpired, networkError, data } = await this.apiFetch(`/api/teacher/leaderboard?board=${encodeURIComponent(boardId)}`, { silentError: true });
+        if (!ok || !data.success) {
+            if (!authExpired) {
+                listEl.innerHTML = `<div style="text-align:center; padding:26px; color:#DC2626;">${this.escapeHtml(data?.message || (networkError ? '网络异常，加载排行榜失败' : '加载排行榜失败'))}</div>`;
             }
+            return;
+        }
 
-            if (visEl) {
-                visEl.innerHTML = allTypes.map(t => {
-                    const checked = this.teacherVisibleBoards.includes(t.id) ? 'checked' : '';
-                    return `
-                        <label style="display:inline-flex; align-items:center; gap:4px; cursor:pointer; font-weight:700; color:#1E293B;">
-                            <input type="checkbox" ${checked} onchange="window.teacherApp.toggleBoardVisibility('${t.id}', this.checked)">
-                            ${t.icon} ${t.name}
-                        </label>
-                    `;
-                }).join('');
-            }
+        const activeId = data.board?.id || 'honor';
+        this.activeTeacherLbBoard = activeId;
+        this.teacherVisibleBoards = Array.isArray(data.visibleBoards) ? data.visibleBoards : ['honor', 'darkhorse', 'collection', 'popularity'];
 
-            if (descEl && data.board) {
-                const extra = data.gradeInfo
-                    ? `<span>同年级共 ${data.gradeInfo.classCount} 个班参与排行</span>`
-                    : (activeId === 'darkhorse' ? `<span>当前冲刺周期：${data.currentPeriodKey}</span>` : '');
-                descEl.innerHTML = `<span>${data.board.icon} ${data.board.desc}（展示前 10 名）</span>${extra}`;
-            }
+        const allTypes = window.LEADERBOARD_TYPES || [];
+        if (tabsEl) {
+            tabsEl.innerHTML = allTypes.map(t =>
+                `<button class="lb-tab-btn ${t.id === activeId ? 'active' : ''}" onclick="window.teacherApp.loadTeacherLeaderboard('${t.id}')">${t.icon} ${t.name}</button>`
+            ).join('');
+        }
 
-            const topList = Array.isArray(data.topList) ? data.topList : [];
-            if (topList.length === 0) {
-                listEl.innerHTML = '<div style="text-align:center; padding:30px; color:#64748b;">暂无上榜数据</div>';
-                return;
-            }
-
-            listEl.innerHTML = topList.map(row => {
-                const pet = row.pet || {};
-                const scene = this.resolvePetScene(pet);
-                const frameId = pet.currentFrame || 'default_wood';
-                const titleCfg = (window.TITLES_CATALOG || []).find(t => t.id === pet.currentTitle);
-                const titleHtml = titleCfg
-                    ? `<span class="title-badge ${titleCfg.style || 'cozy'}">${titleCfg.icon} ${titleCfg.name}</span>`
-                    : '';
-                const rankHtml = row.rankInfo
-                    ? `<span class="rank-badge" style="background:${row.rankInfo.bg}; color:${row.rankInfo.color};">${row.rankInfo.icon} ${row.rankInfo.name}</span>`
-                    : '';
-                const ribbonsHtml = Array.isArray(row.honorBadges) && row.honorBadges.length > 0
-                    ? row.honorBadges.slice(0, 2).map(b => `<span class="honor-ribbon top-${b.rank}">${b.label}</span>`).join('')
-                    : '';
-                const classTag = row.className ? `<span style="font-size:11px; color:#64748B;">[${row.className}]</span>` : '';
-                const topClass = row.rank <= 3 ? `lb-top-${row.rank}` : '';
-
+        if (visEl) {
+            visEl.innerHTML = allTypes.map(t => {
+                const checked = this.teacherVisibleBoards.includes(t.id) ? 'checked' : '';
                 return `
-                    <div class="lb-row frame-${frameId} ${topClass}">
-                        <div class="lb-rank-num">${row.rank <= 3 ? ['🥇', '🥈', '🥉'][row.rank - 1] : row.rank}</div>
-                        <div class="lb-avatar-mini" style="background-image: url('${scene.bgUrl}');">
-                            ${window.PetRenderer.renderSvg(pet.currentSkin, pet.accessories, pet.colorHue, 40, { level: pet.level || 1 })}
-                        </div>
-                        <div class="lb-info">
-                            <div class="lb-name-line">
-                                <span class="card-name" style="max-width:none;">${row.displayName}</span>
-                                ${classTag}
-                                ${rankHtml}
-                                ${titleHtml}
-                            </div>
-                            <div style="display:flex; align-items:center; flex-wrap:wrap; gap:4px;">
-                                <span class="card-no" style="font-size:11px;">Lv.${pet.level || 0}</span>
-                                ${ribbonsHtml}
-                            </div>
-                        </div>
-                        <div class="lb-score-val">${row.score}<div style="font-size:10px; font-weight:700; opacity:0.8;">${data.board?.unit || '分'}</div></div>
-                    </div>
+                    <label style="display:inline-flex; align-items:center; gap:4px; cursor:pointer; font-weight:700; color:#1E293B;">
+                        <input type="checkbox" ${checked} onchange="window.teacherApp.toggleBoardVisibility('${t.id}', this.checked)">
+                        ${t.icon} ${t.name}
+                    </label>
                 `;
             }).join('');
-        } catch (e) {
-            console.error('加载教师排行榜失败', e);
-            listEl.innerHTML = '<div style="text-align:center; padding:26px; color:#DC2626;">加载排行榜失败</div>';
         }
+
+        if (descEl && data.board) {
+            const extra = data.gradeInfo
+                ? `<span>同年级共 ${data.gradeInfo.classCount} 个班参与排行</span>`
+                : (activeId === 'darkhorse' ? `<span>当前冲刺周期：${data.currentPeriodKey}</span>` : '');
+            descEl.innerHTML = `<span>${data.board.icon} ${data.board.desc}（展示前 10 名）</span>${extra}`;
+        }
+
+        const topList = Array.isArray(data.topList) ? data.topList : [];
+        if (topList.length === 0) {
+            listEl.innerHTML = '<div style="text-align:center; padding:30px; color:#64748b;">暂无上榜数据</div>';
+            return;
+        }
+
+        listEl.innerHTML = topList.map(row => {
+            const pet = row.pet || {};
+            const scene = this.resolvePetScene(pet);
+            const frameId = pet.currentFrame || 'default_wood';
+            const titleCfg = (window.TITLES_CATALOG || []).find(t => t.id === pet.currentTitle);
+            const titleHtml = titleCfg
+                ? `<span class="title-badge ${titleCfg.style || 'cozy'}">${titleCfg.icon} ${titleCfg.name}</span>`
+                : '';
+            const rankHtml = row.rankInfo
+                ? `<span class="rank-badge" style="background:${row.rankInfo.bg}; color:${row.rankInfo.color};">${row.rankInfo.icon} ${row.rankInfo.name}</span>`
+                : '';
+            const ribbonsHtml = Array.isArray(row.honorBadges) && row.honorBadges.length > 0
+                ? row.honorBadges.slice(0, 2).map(b => `<span class="honor-ribbon top-${b.rank}">${b.label}</span>`).join('')
+                : '';
+            const classTag = row.className ? `<span style="font-size:11px; color:#64748B;">[${row.className}]</span>` : '';
+            const topClass = row.rank <= 3 ? `lb-top-${row.rank}` : '';
+
+            return `
+                <div class="lb-row frame-${frameId} ${topClass}">
+                    <div class="lb-rank-num">${row.rank <= 3 ? ['🥇', '🥈', '🥉'][row.rank - 1] : row.rank}</div>
+                    <div class="lb-avatar-mini" style="background-image: url('${scene.bgUrl}');">
+                        ${window.PetRenderer.renderSvg(pet.currentSkin, pet.accessories, pet.colorHue, 40, { level: pet.level || 1 })}
+                    </div>
+                    <div class="lb-info">
+                        <div class="lb-name-line">
+                            <span class="card-name" style="max-width:none;">${row.displayName}</span>
+                            ${classTag}
+                            ${rankHtml}
+                            ${titleHtml}
+                        </div>
+                        <div style="display:flex; align-items:center; flex-wrap:wrap; gap:4px;">
+                            <span class="card-no" style="font-size:11px;">Lv.${pet.level || 0}</span>
+                            ${ribbonsHtml}
+                        </div>
+                    </div>
+                    <div class="lb-score-val">${row.score}<div style="font-size:10px; font-weight:700; opacity:0.8;">${data.board?.unit || '分'}</div></div>
+                </div>
+            `;
+        }).join('');
     }
 
     async toggleBoardVisibility(boardId, checked) {
@@ -1011,34 +1455,29 @@ class TeacherApp {
         else current.delete(boardId);
         const nextList = Array.from(current);
 
-        try {
-            const res = await fetch('/api/teacher/leaderboard/settings', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ visibleBoards: nextList })
-            });
-            const data = await res.json();
-            if (data.success) {
-                this.teacherVisibleBoards = data.visibleBoards;
-                this.setTicker(`已更新学生端可见榜单（共 ${data.visibleBoards.length} 个开放）`);
-            }
-        } catch (e) {
-            console.error('更新榜单可见配置失败', e);
+        const { ok, authExpired, networkError, data } = await this.apiFetch('/api/teacher/leaderboard/settings', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ visibleBoards: nextList })
+        });
+        if (ok && data.success) {
+            this.teacherVisibleBoards = data.visibleBoards;
+            this.setTicker(`已更新学生端可见榜单（共 ${data.visibleBoards.length} 个开放）`);
+        } else if (!authExpired && !networkError) {
+            this.showToast(data?.message || '更新榜单可见配置失败', 'error');
         }
     }
 
     async resetDarkhorseBoard() {
         if (!confirm('确定立即重置「黑马进步榜」吗？重置后将从现在起重新统计本节课/本轮新增积分！')) return;
-        try {
-            const res = await fetch('/api/teacher/leaderboard/reset-darkhorse', { method: 'POST' });
-            const data = await res.json();
-            if (data.success) {
-                this.setTicker('🔄 已开启新一轮「黑马进步榜」冲刺！');
-                await this.fetchStudents();
-                this.loadTeacherLeaderboard('darkhorse');
-            }
-        } catch (e) {
-            console.error('重置黑马榜失败', e);
+        const { ok, authExpired, networkError, data } = await this.apiFetch('/api/teacher/leaderboard/reset-darkhorse', { method: 'POST' });
+        if (ok && data.success) {
+            this.setTicker('🔄 已开启新一轮「黑马进步榜」冲刺！');
+            await this.fetchData();
+            this.renderGrid();
+            this.loadTeacherLeaderboard('darkhorse');
+        } else if (!authExpired && !networkError) {
+            this.showToast(data?.message || '重置黑马榜失败，请重试', 'error');
         }
     }
 

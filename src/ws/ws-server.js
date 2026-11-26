@@ -2,6 +2,7 @@ const WebSocket = require('ws');
 const dataStore = require('../services/data-store');
 const { checkStudentCooldown } = require('../services/action-limiter');
 const { addPetExpWithEvolution, broadcastPetLevelUpIfNeeded } = require('../services/score-helper');
+const { hasValidTeacherCookie, isLocalhostRequest } = require('../services/security-helper');
 
 class WsServerManager {
     constructor() {
@@ -16,16 +17,17 @@ class WsServerManager {
         this.wss.on('connection', (ws, req) => {
             const setupClient = () => {
                 const parsedUrl = new URL(req.url, 'http://localhost');
-                const ip = (req.socket && req.socket.remoteAddress) || '';
-                const isLocalhost = (ip === '127.0.0.1' || ip === '::1' || ip === '::ffff:127.0.0.1');
+                const isLocalhost = isLocalhostRequest(req);
+                const requestedRole = parsedUrl.searchParams.get('role');
+                const isTeacherCookieValid = hasValidTeacherCookie(req, dataStore.getTeacherPasswordHash());
 
                 let role = 'guest';
                 let studentId = null;
 
-                // 优先根据经过服务端认证的会话确定身份
-                if (req.session && req.session.role === 'teacher') {
+                // 优先根据经过服务端认证的会话或持久化教师令牌确定身份
+                if (requestedRole === 'teacher' && (req.session?.role === 'teacher' || isTeacherCookieValid || isLocalhost)) {
                     role = 'teacher';
-                } else if (isLocalhost && parsedUrl.searchParams.get('role') === 'teacher') {
+                } else if (req.session && req.session.role === 'teacher') {
                     role = 'teacher';
                 } else if (req.session && req.session.role === 'student' && req.session.studentId) {
                     const student = dataStore.getStudentById(req.session.studentId);
@@ -120,6 +122,10 @@ class WsServerManager {
 
     handleClientMessage(ws, msg, broadcaster) {
         const { type, data = {} } = msg;
+
+        if (type === 'ping') {
+            return ws.send(JSON.stringify({ type: 'pong', timestamp: Date.now() }));
+        }
 
         // 仅允许已鉴权学生或教师发起状态变更指令
         if (ws.role !== 'student' && ws.role !== 'teacher') {

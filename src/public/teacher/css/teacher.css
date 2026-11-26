@@ -613,3 +613,99 @@ body {
     color: #D97706;
     margin-bottom: 8px;
 }
+
+.hw-unlock-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    font-size: 10px;
+    font-weight: 800;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: #ECFDF5;
+    color: #047857;
+    border: 1px solid #6EE7B7;
+}
+
+.hw-unlock-badge.excellent {
+    background: #FEF3C7;
+    color: #B45309;
+    border-color: #FCD34D;
+}
+
+.teacher-toast-wrap {
+    position: fixed;
+    top: 78px;
+    right: 24px;
+    z-index: 2000;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    pointer-events: none;
+}
+
+.teacher-toast {
+    background: #FFFFFF;
+    border: 2px solid var(--border-card);
+    border-bottom: 4px solid var(--primary);
+    color: var(--text-main);
+    padding: 10px 16px;
+    border-radius: 14px;
+    font-size: 13px;
+    font-weight: 800;
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.14);
+    max-width: 380px;
+}
+
+.teacher-toast.excellent {
+    background: linear-gradient(135deg, #FFFBEB, #FEF3C7);
+    border-color: #FCD34D;
+    border-bottom-color: #D97706;
+    color: #92400E;
+}
+
+.teacher-toast.error {
+    background: #FEF2F2;
+    border-color: #FCA5A5;
+    border-bottom-color: #DC2626;
+    color: #991B1B;
+}
+
+.device-filter-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    margin-left: 6px;
+    padding: 1px 7px;
+    border-radius: 6px;
+    border: 1px solid #CBD5E1;
+    background: #F8FAFC;
+    color: #334155;
+    font-size: 11px;
+    font-weight: 800;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    cursor: pointer;
+    vertical-align: middle;
+    transition: all 0.15s ease;
+}
+
+.device-filter-chip:hover {
+    border-color: #94A3B8;
+    background: #E2E8F0;
+}
+
+.device-filter-chip.is-multi {
+    border-color: #FCD34D;
+    background: #FEF3C7;
+    color: #B45309;
+}
+
+.device-filter-chip.is-multi:hover {
+    background: #FDE68A;
+}
+
+.device-filter-chip.is-active {
+    border-color: #2563EB;
+    background: #2563EB;
+    color: #FFFFFF;
+}

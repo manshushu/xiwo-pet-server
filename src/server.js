@@ -48,9 +48,11 @@ const sessionMiddleware = session({
     secret: 'xiwo_pet_classroom_secret_2026',
     resave: false,
     saveUninitialized: false,
+    rolling: true,
     cookie: {
         maxAge: 12 * 60 * 60 * 1000, // 12 小时有效
-        httpOnly: true
+        httpOnly: true,
+        sameSite: 'lax'
     }
 });
 app.use(sessionMiddleware);

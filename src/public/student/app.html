@@ -292,12 +292,15 @@
     <div class="modal-overlay" id="modal-password">
         <div class="modal-box" style="max-width: 420px;">
             <div class="modal-header">
-                <span class="modal-title">🔑 修改个人登录密码</span>
-                <button class="modal-close" onclick="window.studentApp.closeModal('modal-password')">&times;</button>
+                <span class="modal-title" id="modal-password-title">🔑 修改个人登录密码</span>
+                <button class="modal-close" id="modal-password-close" onclick="window.studentApp.closeModal('modal-password')">&times;</button>
             </div>
             <div class="modal-body" style="display:flex; flex-direction:column; gap:12px;">
-                <input type="password" class="form-input" id="pwd-old" placeholder="当前原密码">
-                <input type="password" class="form-input" id="pwd-new" placeholder="设置新密码 (至少3位)">
+                <div id="pwd-force-notice" style="display:none; padding:10px 12px; border-radius:10px; background:#FEF3C7; color:#92400E; font-size:13px; line-height:1.5; border:1px solid #F59E0B;">
+                    检测到当前仍在使用初始密码（123），极易被其他同学登录并花掉课堂币。请先设置新的个人密码后再使用系统。
+                </div>
+                <input type="password" class="form-input" id="pwd-old" placeholder="当前原密码（初始密码为 123）">
+                <input type="password" class="form-input" id="pwd-new" placeholder="设置新密码 (至少4位，不能为123或1111)">
                 <div id="pwd-feedback" style="font-size:13px; display:none;"></div>
                 <button class="btn-dock highlight" style="justify-content:center;" onclick="window.studentApp.submitChangePassword()">确认修改密码</button>
             </div>
@@ -429,6 +432,7 @@
     <script src="/shared/js/skins-catalog.js"></script>
     <script src="/shared/js/pet-renderer.js"></script>
     <script src="/shared/js/sprite3-exporter.js"></script>
+    <script src="/shared/js/device-id.js"></script>
     <script src="/student/js/student.js"></script>
 </body>
 </html>

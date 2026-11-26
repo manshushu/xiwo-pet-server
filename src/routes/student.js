@@ -3,11 +3,14 @@ const router = express.Router();
 const dataStore = require('../services/data-store');
 const broadcaster = require('../ws/broadcaster');
 const { studentActionCooldownMiddleware } = require('../services/action-limiter');
+const { getClientIp, getClientDeviceId, isDefaultStudentPassword } = require('../services/security-helper');
 const { recordPeriodGrowth, addPetExpWithEvolution, broadcastPetLevelUpIfNeeded } = require('../services/score-helper');
 const { getCurrentPeriodKey, computeStudentMetrics, computeClassHonorBadges, buildLeaderboard } = require('../services/ranking-helper');
 const { SKINS_CATALOG, ACCESSORIES_CATALOG, FOODS_CATALOG, BACKGROUNDS_CATALOG, FRAMES_CATALOG, TITLES_CATALOG } = require('../public/shared/js/skins-catalog');
 
 const DAILY_HIGHFIVE_EXP_LIMIT = 5;
+const DAILY_TREAT_LIMIT = 5;
+const DAILY_TREAT_PER_TARGET_LIMIT = 2;
 
 function getTodayKey() {
     const d = new Date();
@@ -62,6 +65,16 @@ function requireStudent(req, res, next) {
         if (student.status === 'frozen') {
             return res.status(403).json({ success: false, message: '该账号今日已被任课教师暂停使用' });
         }
+        if (req.method === 'POST') {
+            const defaultPwd = dataStore.getConfig().defaultStudentPassword || '123';
+            if (isDefaultStudentPassword(student, defaultPwd)) {
+                return res.status(403).json({
+                    success: false,
+                    code: 'MUST_CHANGE_PASSWORD',
+                    message: '请先修改初始密码后再进行宠物操作'
+                });
+            }
+        }
         req.student = student;
         return next();
     }
@@ -84,6 +97,19 @@ function attachStudentHonors(safeStudent, badgeMap, periodKey) {
     };
 }
 
+function hasFreeActivityAccess(studentId, permissions, { allowInOutfitCreate = true } = {}) {
+    const mode = permissions?.currentMode || 'class';
+    if (mode === 'dismissed') return false;
+    if (mode === 'interactive' || mode === 'break') return true;
+    if (mode === 'outfit_create') {
+        return allowInOutfitCreate || Boolean(dataStore.getActiveStudentUnlock(studentId));
+    }
+    if (mode === 'class') {
+        return Boolean(dataStore.getActiveStudentUnlock(studentId));
+    }
+    return false;
+}
+
 // 获取本人数据（脱敏下发，杜绝泄露密码哈希）
 router.get('/me', (req, res) => {
     const studentId = req.session.studentId;
@@ -95,16 +121,23 @@ router.get('/me', (req, res) => {
         return res.status(404).json({ success: false, message: '未找到学生档案' });
     }
     const permissions = dataStore.getPermissions();
+    const personalUnlock = dataStore.getActiveStudentUnlock(studentId);
+    const effectiveMode = (permissions.currentMode === 'class' && personalUnlock)
+        ? 'interactive'
+        : (permissions.currentMode || 'class');
     const cfg = dataStore.getConfig();
     const periodKey = getCurrentPeriodKey(cfg);
     const badgeMap = computeClassHonorBadges(dataStore.getAllSafeStudents(), periodKey);
     const enriched = attachStudentHonors(safeStudent, badgeMap, periodKey);
     enriched.checkedInToday = safeStudent.pet?.lastCheckinDate === getTodayKey();
+    enriched.personalUnlock = personalUnlock;
 
     res.json({
         success: true,
         student: enriched,
         permissions,
+        personalUnlock,
+        effectiveMode,
         config: {
             className: cfg.className || '班级',
             adoptionMode: cfg.adoptionMode || 'choose',
@@ -160,7 +193,14 @@ router.post('/checkin', (req, res) => {
     });
 
     broadcastPetLevelUpIfNeeded(updated, evoResult);
-    dataStore.addLog('daily_checkin', `每日课堂签到领取奖励 (+10币, +10经验)`, updated.id, updated.displayName, updated.displayName);
+    dataStore.addLog(
+        'daily_checkin',
+        `每日课堂签到领取奖励 (+10币, +10经验)`,
+        updated.id,
+        updated.displayName,
+        updated.displayName,
+        { ip: getClientIp(req), deviceId: getClientDeviceId(req) }
+    );
     broadcaster.broadcastScoreUpdate(updated, '每日签到', 10, 0);
 
     const badgeMap = computeClassHonorBadges(dataStore.getAllSafeStudents(), periodKey);
@@ -219,7 +259,7 @@ router.post('/touch', (req, res) => {
     const studentId = req.session.studentId;
     const permissions = dataStore.getPermissions();
 
-    if (permissions.currentMode === 'class' || permissions.currentMode === 'dismissed') {
+    if (!hasFreeActivityAccess(studentId, permissions)) {
         return res.status(403).json({ success: false, message: '当前模式下暂停抚摸互动' });
     }
 
@@ -252,7 +292,7 @@ router.post('/feed', (req, res) => {
     const studentId = req.session.studentId;
     const permissions = dataStore.getPermissions();
 
-    if (permissions.currentMode !== 'interactive' && permissions.currentMode !== 'break') {
+    if (!hasFreeActivityAccess(studentId, permissions, { allowInOutfitCreate: false })) {
         return res.status(403).json({ success: false, message: '当前课堂模式未开放喂食功能' });
     }
 
@@ -287,7 +327,23 @@ router.post('/feed', (req, res) => {
     const leveledUp = Boolean(evoResult?.leveledUp);
     broadcastPetLevelUpIfNeeded(student, evoResult);
 
-    dataStore.addLog('feed', `品尝了「${foodName}」，消耗 ${cost} 课堂币，饱腹+${fullnessBoost}%`, student.id, student.displayName, student.displayName);
+    dataStore.addLog(
+        'feed',
+        `品尝了「${foodName}」，消耗 ${cost} 课堂币，饱腹+${fullnessBoost}%`,
+        student.id,
+        student.displayName,
+        student.displayName,
+        {
+            ip: getClientIp(req),
+            deviceId: getClientDeviceId(req),
+            coinsSpent: cost,
+            fullnessGain: fullnessBoost,
+            expGain: expBoost,
+            itemType: 'food',
+            itemId: rawFoodId,
+            itemName: foodName
+        }
+    );
     broadcaster.broadcastScoreUpdate(student, `品尝${foodName}`, -cost, fullnessBoost);
     broadcaster.broadcastAll('pet_animation', {
         studentId: student.id,
@@ -308,7 +364,7 @@ router.post('/visit-interact', (req, res) => {
     const studentId = req.session.studentId;
     const permissions = dataStore.getPermissions();
 
-    if (permissions.currentMode === 'class' || permissions.currentMode === 'dismissed') {
+    if (!hasFreeActivityAccess(studentId, permissions)) {
         return res.status(403).json({ success: false, message: '上课或归档期间暂停串门互动哦' });
     }
 
@@ -327,6 +383,27 @@ router.post('/visit-interact', (req, res) => {
     }
 
     if (actionType === 'treat') {
+        const today = getTodayKey();
+        const prevTreatDate = visitor.pet.dailyTreatDate;
+        const treatTargets = prevTreatDate === today && visitor.pet.dailyTreatTargets && typeof visitor.pet.dailyTreatTargets === 'object'
+            ? visitor.pet.dailyTreatTargets
+            : {};
+        const totalTreatToday = prevTreatDate === today ? (Number(visitor.pet.dailyTreatCount) || 0) : 0;
+        const targetTreatToday = Number(treatTargets[String(host.id)]) || 0;
+
+        if (totalTreatToday >= DAILY_TREAT_LIMIT) {
+            return res.status(400).json({
+                success: false,
+                message: `每天最多串门投喂 ${DAILY_TREAT_LIMIT} 次哦，明天再来吧！`
+            });
+        }
+        if (targetTreatToday >= DAILY_TREAT_PER_TARGET_LIMIT) {
+            return res.status(400).json({
+                success: false,
+                message: `今天已经给 ${host.displayName} 投喂过 ${DAILY_TREAT_PER_TARGET_LIMIT} 次啦，换位同学串门吧！`
+            });
+        }
+
         const giftCost = 3;
         if (visitor.pet.coins < giftCost) {
             return res.status(400).json({ success: false, message: `赠送爱心小零食需要 ${giftCost} 课堂币，当前余额不足` });
@@ -336,6 +413,15 @@ router.post('/visit-interact', (req, res) => {
         let hostEvo = null;
         const periodKey = getCurrentPeriodKey(dataStore.getConfig());
         dataStore.updateStudent(visitor.id, v => {
+            if (v.pet.dailyTreatDate !== today) {
+                v.pet.dailyTreatDate = today;
+                v.pet.dailyTreatCount = 0;
+                v.pet.dailyTreatTargets = {};
+            } else if (!v.pet.dailyTreatTargets || typeof v.pet.dailyTreatTargets !== 'object') {
+                v.pet.dailyTreatTargets = {};
+            }
+            v.pet.dailyTreatCount = (Number(v.pet.dailyTreatCount) || 0) + 1;
+            v.pet.dailyTreatTargets[String(host.id)] = (Number(v.pet.dailyTreatTargets[String(host.id)]) || 0) + 1;
             v.pet.coins -= giftCost;
             recordPeriodGrowth(v.pet, 5, periodKey);
             visitorEvo = addPetExpWithEvolution(v.pet, 5);
@@ -353,7 +439,26 @@ router.post('/visit-interact', (req, res) => {
         broadcaster.broadcastScoreUpdate(visitor, `串门投喂${host.displayName}`, -giftCost, 0);
         broadcaster.broadcastScoreUpdate(host, `${visitor.displayName}串门投喂`, 0, 10);
 
-        dataStore.addLog('visit_treat', `到 ${host.displayName} 的小窝串门并投喂了爱心零食(-${giftCost}币)`, visitor.id, visitor.displayName, visitor.displayName);
+        dataStore.addLog(
+            'visit_treat',
+            `到 ${host.displayName} 的小窝串门并投喂了爱心零食(-${giftCost}币)`,
+            visitor.id,
+            visitor.displayName,
+            visitor.displayName,
+            {
+                ip: getClientIp(req),
+                deviceId: getClientDeviceId(req),
+                coinsSpent: giftCost,
+                visitorExpGain: 5,
+                visitorPeriodGain: 5,
+                targetStudentId: host.id,
+                targetStudentName: host.displayName,
+                targetFullnessGain: 10,
+                targetPopularityGain: 3,
+                targetExpGain: 8,
+                targetPeriodGain: 5
+            }
+        );
         broadcaster.broadcastAll('praise_bullet', {
             fromName: visitor.displayName,
             toName: host.displayName,
@@ -434,7 +539,21 @@ router.post('/visit-interact', (req, res) => {
         const logDesc = canGainExp
             ? `带着宠物去 ${host.displayName} 的小窝贴贴击掌（双方经验+3${gotFirstCoinBonus ? '，每日首访+5币' : ''}）`
             : `带着宠物去 ${host.displayName} 的小窝贴贴击掌（今日经验已达上限，仅互动）`;
-        dataStore.addLog('visit_highfive', logDesc, visitor.id, visitor.displayName, visitor.displayName);
+        dataStore.addLog(
+            'visit_highfive',
+            logDesc,
+            visitor.id,
+            visitor.displayName,
+            visitor.displayName,
+            {
+                ip: getClientIp(req),
+                deviceId: getClientDeviceId(req),
+                targetStudentId: host.id,
+                targetStudentName: host.displayName,
+                expGained: canGainExp,
+                firstCoinBonus: gotFirstCoinBonus
+            }
+        );
         broadcaster.broadcastAll('praise_bullet', {
             fromName: visitor.displayName,
             toName: host.displayName,
@@ -472,7 +591,7 @@ router.post('/skin/equip', (req, res) => {
     const studentId = req.session.studentId;
     const permissions = dataStore.getPermissions();
 
-    if (permissions.currentMode === 'class' || permissions.currentMode === 'dismissed') {
+    if (!hasFreeActivityAccess(studentId, permissions)) {
         return res.status(403).json({ success: false, message: '当前课堂模式下禁止更换形象' });
     }
 
@@ -501,7 +620,7 @@ router.post('/skin/buy', (req, res) => {
     const studentId = req.session.studentId;
     const permissions = dataStore.getPermissions();
 
-    if (permissions.currentMode === 'class' || permissions.currentMode === 'dismissed') {
+    if (!hasFreeActivityAccess(studentId, permissions)) {
         return res.status(403).json({ success: false, message: '当前课堂模式下禁止兑换形象' });
     }
 
@@ -538,7 +657,21 @@ router.post('/skin/buy', (req, res) => {
         s.pet.currentSkin = skinId;
     });
 
-    dataStore.addLog('skin_buy', `兑换并佩戴了形象「${skinConfig.name}」，消耗 ${officialPrice} 课堂币`, student.id, student.displayName, student.displayName);
+    dataStore.addLog(
+        'skin_buy',
+        `兑换并佩戴了形象「${skinConfig.name}」，消耗 ${officialPrice} 课堂币`,
+        student.id,
+        student.displayName,
+        student.displayName,
+        {
+            ip: getClientIp(req),
+            deviceId: getClientDeviceId(req),
+            coinsSpent: officialPrice,
+            itemType: 'skin',
+            itemId: skinId,
+            itemName: skinConfig.name
+        }
+    );
     broadcaster.broadcastScoreUpdate(student, '兑换形象', -officialPrice, 0);
 
     res.json({ success: true, student: dataStore.getSafeStudentById(studentId) });
@@ -549,7 +682,7 @@ router.post('/background/equip', (req, res) => {
     const studentId = req.session.studentId;
     const permissions = dataStore.getPermissions();
 
-    if (permissions.currentMode === 'class' || permissions.currentMode === 'dismissed') {
+    if (!hasFreeActivityAccess(studentId, permissions)) {
         return res.status(403).json({ success: false, message: '当前课堂模式下禁止更换庭院背景' });
     }
 
@@ -594,7 +727,7 @@ router.post('/background/buy', (req, res) => {
     const studentId = req.session.studentId;
     const permissions = dataStore.getPermissions();
 
-    if (permissions.currentMode === 'class' || permissions.currentMode === 'dismissed') {
+    if (!hasFreeActivityAccess(studentId, permissions)) {
         return res.status(403).json({ success: false, message: '当前课堂模式下禁止兑换庭院背景' });
     }
 
@@ -635,7 +768,21 @@ router.post('/background/buy', (req, res) => {
         s.pet.currentBackground = bgId;
     });
 
-    dataStore.addLog('bg_buy', `兑换并装扮了庭院背景「${bgConfig.name}」，消耗 ${officialPrice} 课堂币`, student.id, student.displayName, student.displayName);
+    dataStore.addLog(
+        'bg_buy',
+        `兑换并装扮了庭院背景「${bgConfig.name}」，消耗 ${officialPrice} 课堂币`,
+        student.id,
+        student.displayName,
+        student.displayName,
+        {
+            ip: getClientIp(req),
+            deviceId: getClientDeviceId(req),
+            coinsSpent: officialPrice,
+            itemType: 'background',
+            itemId: bgId,
+            itemName: bgConfig.name
+        }
+    );
     broadcaster.broadcastScoreUpdate(student, '兑换背景', -officialPrice, 0);
 
     res.json({ success: true, student: dataStore.getSafeStudentById(studentId) });
@@ -646,7 +793,7 @@ function registerCosmeticRoutes({ routePrefix, catalogMap, currentField, unlocke
     router.post(`/${routePrefix}/equip`, (req, res) => {
         const studentId = req.session.studentId;
         const permissions = dataStore.getPermissions();
-        if (permissions.currentMode === 'class' || permissions.currentMode === 'dismissed') {
+        if (!hasFreeActivityAccess(studentId, permissions)) {
             return res.status(403).json({ success: false, message: `当前课堂模式下禁止更换${label}` });
         }
 
@@ -685,7 +832,7 @@ function registerCosmeticRoutes({ routePrefix, catalogMap, currentField, unlocke
     router.post(`/${routePrefix}/buy`, (req, res) => {
         const studentId = req.session.studentId;
         const permissions = dataStore.getPermissions();
-        if (permissions.currentMode === 'class' || permissions.currentMode === 'dismissed') {
+        if (!hasFreeActivityAccess(studentId, permissions)) {
             return res.status(403).json({ success: false, message: `当前课堂模式下禁止兑换${label}` });
         }
 
@@ -719,7 +866,21 @@ function registerCosmeticRoutes({ routePrefix, catalogMap, currentField, unlocke
             s.pet[currentField] = itemId;
         });
 
-        dataStore.addLog(logType, `兑换并佩戴了${label}「${cfg.name}」，消耗 ${cfg.price} 课堂币`, student.id, student.displayName, student.displayName);
+        dataStore.addLog(
+            logType,
+            `兑换并佩戴了${label}「${cfg.name}」，消耗 ${cfg.price} 课堂币`,
+            student.id,
+            student.displayName,
+            student.displayName,
+            {
+                ip: getClientIp(req),
+                deviceId: getClientDeviceId(req),
+                coinsSpent: cfg.price,
+                itemType: routePrefix,
+                itemId,
+                itemName: cfg.name
+            }
+        );
         broadcaster.broadcastScoreUpdate(student, `兑换${label}`, -cfg.price, 0);
 
         res.json({ success: true, student: dataStore.getSafeStudentById(studentId) });
@@ -776,7 +937,14 @@ router.post('/starter/choose', (req, res) => {
         s.pet.hasChosenStarter = true;
     });
 
-    dataStore.addLog('starter_choose', `领养了首发伙伴「${skinConfig.name}」`, student.id, student.displayName, student.displayName);
+    dataStore.addLog(
+        'starter_choose',
+        `领养了首发伙伴「${skinConfig.name}」`,
+        student.id,
+        student.displayName,
+        student.displayName,
+        { ip: getClientIp(req), deviceId: getClientDeviceId(req), skinId }
+    );
     broadcaster.broadcastClassState();
 
     res.json({ success: true, student: dataStore.getSafeStudentById(studentId) });
@@ -816,7 +984,14 @@ router.post('/starter/draw', (req, res) => {
         }
     });
 
-    dataStore.addLog('starter_draw', `抽蛋唤醒了「${drawn.name}」（剩余${remain}次）`, student.id, student.displayName, student.displayName);
+    dataStore.addLog(
+        'starter_draw',
+        `抽蛋唤醒了「${drawn.name}」（剩余${remain}次）`,
+        student.id,
+        student.displayName,
+        student.displayName,
+        { ip: getClientIp(req), deviceId: getClientDeviceId(req), drawnSkinId: drawn.id }
+    );
     broadcaster.broadcastClassState();
 
     res.json({
@@ -846,7 +1021,14 @@ router.post('/starter/confirm', (req, res) => {
     });
 
     const skinCfg = OFFICIAL_SKINS[student.pet.currentSkin] || { name: student.pet.currentSkin };
-    dataStore.addLog('starter_choose', `确认领养了「${skinCfg.name}」`, student.id, student.displayName, student.displayName);
+    dataStore.addLog(
+        'starter_choose',
+        `确认领养了「${skinCfg.name}」`,
+        student.id,
+        student.displayName,
+        student.displayName,
+        { ip: getClientIp(req), deviceId: getClientDeviceId(req), skinId: student.pet.currentSkin }
+    );
     broadcaster.broadcastClassState();
 
     res.json({ success: true, student: dataStore.getSafeStudentById(studentId) });
@@ -880,7 +1062,14 @@ router.post('/pet/next-round', (req, res) => {
         s.pet.drawChances = 3;
     });
 
-    dataStore.addLog('next_round', `满级入驻图鉴，开启第 ${student.pet.generation} 轮新伙伴领养`, student.id, student.displayName, student.displayName);
+    dataStore.addLog(
+        'next_round',
+        `满级入驻图鉴，开启第 ${student.pet.generation} 轮新伙伴领养`,
+        student.id,
+        student.displayName,
+        student.displayName,
+        { ip: getClientIp(req), deviceId: getClientDeviceId(req), generation: student.pet.generation }
+    );
     broadcaster.broadcastClassState();
 
     res.json({ success: true, student: dataStore.getSafeStudentById(studentId) });
@@ -891,7 +1080,7 @@ router.post('/accessories/buy', (req, res) => {
     const studentId = req.session.studentId;
     const permissions = dataStore.getPermissions();
 
-    if (permissions.currentMode === 'class' || permissions.currentMode === 'dismissed') {
+    if (!hasFreeActivityAccess(studentId, permissions)) {
         return res.status(403).json({ success: false, message: '当前课堂模式下禁止购买配饰' });
     }
 
@@ -931,7 +1120,21 @@ router.post('/accessories/buy', (req, res) => {
         s.pet.accessories.push(accId);
     });
 
-    dataStore.addLog('acc_buy', `花费 ${accConfig.price} 课堂币解锁配饰「${accConfig.name}」`, student.id, student.displayName, student.displayName);
+    dataStore.addLog(
+        'acc_buy',
+        `花费 ${accConfig.price} 课堂币解锁配饰「${accConfig.name}」`,
+        student.id,
+        student.displayName,
+        student.displayName,
+        {
+            ip: getClientIp(req),
+            deviceId: getClientDeviceId(req),
+            coinsSpent: accConfig.price,
+            itemType: 'accessory',
+            itemId: accId,
+            itemName: accConfig.name
+        }
+    );
     broadcaster.broadcastScoreUpdate(student, `解锁配饰:${accConfig.name}`, -accConfig.price, 0);
 
     res.json({ success: true, student: dataStore.getSafeStudentById(studentId) });
@@ -942,7 +1145,7 @@ router.post('/accessories/equip', (req, res) => {
     const studentId = req.session.studentId;
     const permissions = dataStore.getPermissions();
 
-    if (permissions.currentMode === 'class' || permissions.currentMode === 'dismissed') {
+    if (!hasFreeActivityAccess(studentId, permissions)) {
         return res.status(403).json({ success: false, message: '当前课堂模式下禁止更换饰品' });
     }
 

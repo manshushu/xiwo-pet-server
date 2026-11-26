@@ -1,6 +1,7 @@
 const express = require('express');
 const router = express.Router();
 const dataStore = require('../services/data-store');
+const broadcaster = require('../ws/broadcaster');
 const { applyStudentScoreChange } = require('../services/score-helper');
 
 // 仅允许本机回环地址调用内部联动接口，防止局域网学生机伪造发奖
@@ -25,35 +26,64 @@ function getLocalDateKey(date = new Date()) {
     return `${y}-${m}-${d}`;
 }
 
-function hasHomeworkRewardToday(studentId) {
+function hasHomeworkLogToday(studentId, logType) {
     const todayKey = getLocalDateKey();
     const logs = dataStore.getLogs(500, studentId);
     return logs.some(entry => {
-        if (entry.type !== 'homework_reward' || !entry.fullTime) return false;
+        if (entry.type !== logType || !entry.fullTime) return false;
         return getLocalDateKey(new Date(entry.fullTime)) === todayKey;
     });
 }
 
-router.use(requireLocalhost);
+function hasHomeworkRewardToday(studentId) {
+    return hasHomeworkLogToday(studentId, 'homework_reward');
+}
 
-// 作业收发平台提交成功后的自动发奖接口
-router.post('/homework-reward', (req, res) => {
-    const { className, studentNo, isUpdate = false } = req.body || {};
+function hasHomeworkGoodRewardToday(studentId) {
+    return hasHomeworkLogToday(studentId, 'homework_good_reward');
+}
+
+function hasHomeworkExcellentRewardToday(studentId) {
+    return hasHomeworkLogToday(studentId, 'homework_excellent_reward');
+}
+
+function getHomeworkRewardCoinsToday(studentId) {
+    let total = 0;
+    if (hasHomeworkRewardToday(studentId)) total += 2;
+    if (hasHomeworkGoodRewardToday(studentId)) total += 1;
+    if (hasHomeworkExcellentRewardToday(studentId)) total += 2;
+    return total;
+}
+
+function resolveCurrentClassStudent(className, studentNo) {
     const numNo = parseInt(studentNo, 10);
     if (!className || !numNo || Number.isNaN(numNo) || numNo <= 0) {
-        return res.status(400).json({ success: false, message: '缺少有效的 className 或 studentNo' });
+        return { errorStatus: 400, errorMessage: '缺少有效的 className 或 studentNo' };
     }
 
     const currentClassName = dataStore.getConfig().className;
     if (normalizeClassName(className) !== normalizeClassName(currentClassName)) {
-        return res.json({
-            success: true,
-            rewarded: false,
-            reason: 'class_mismatch',
-            currentClassName
-        });
+        return { reason: 'class_mismatch', currentClassName };
     }
 
+    const username = `s${String(numNo).padStart(2, '0')}`;
+    const student = dataStore.getStudentByUsername(username);
+    if (!student) {
+        return { reason: 'student_not_found', username };
+    }
+
+    if (student.status === 'frozen') {
+        return { reason: 'student_frozen', username };
+    }
+
+    return { student, username, numNo };
+}
+
+router.use(requireLocalhost);
+
+// 作业收发平台提交成功后的自动发奖接口（兼容旧版调用）
+router.post('/homework-reward', (req, res) => {
+    const { className, studentNo, isUpdate = false } = req.body || {};
     if (Boolean(isUpdate)) {
         return res.json({
             success: true,
@@ -62,26 +92,19 @@ router.post('/homework-reward', (req, res) => {
         });
     }
 
-    const username = `s${String(numNo).padStart(2, '0')}`;
-    const student = dataStore.getStudentByUsername(username);
-    if (!student) {
+    const resolved = resolveCurrentClassStudent(className, studentNo);
+    if (resolved.errorStatus) {
+        return res.status(resolved.errorStatus).json({ success: false, message: resolved.errorMessage });
+    }
+    if (resolved.reason) {
         return res.json({
             success: true,
             rewarded: false,
-            reason: 'student_not_found',
-            username
+            ...resolved
         });
     }
 
-    if (student.status === 'frozen') {
-        return res.json({
-            success: true,
-            rewarded: false,
-            reason: 'student_frozen',
-            username
-        });
-    }
-
+    const { student, username } = resolved;
     if (hasHomeworkRewardToday(student.id)) {
         return res.json({
             success: true,
@@ -108,6 +131,260 @@ router.post('/homework-reward', (req, res) => {
         coinsDelta: result?.coinsDelta ?? coinsReward,
         leveledUp: Boolean(result?.leveledUp),
         pet: result?.student?.pet || null
+    });
+});
+
+// 作业检查状态同步接口（支持合格/良好/优秀自动解锁与梯度奖励，以及打回收回权限）
+router.post('/homework-status', (req, res) => {
+    const {
+        className,
+        studentNo,
+        status,
+        feedback = '',
+        source = 'auto',
+        unlockFreeActivity = true
+    } = req.body || {};
+
+    const validStatuses = ['passed', 'good', 'excellent', 'rejected'];
+    if (!validStatuses.includes(status)) {
+        return res.status(400).json({ success: false, message: '无效的作业状态 status，仅支持 passed / good / excellent / rejected' });
+    }
+
+    const resolved = resolveCurrentClassStudent(className, studentNo);
+    if (resolved.errorStatus) {
+        return res.status(resolved.errorStatus).json({ success: false, message: resolved.errorMessage });
+    }
+    if (resolved.reason) {
+        return res.json({
+            success: true,
+            applied: false,
+            ...resolved
+        });
+    }
+
+    const { student, username } = resolved;
+    const cleanFeedback = String(feedback || '').trim();
+    const shouldUnlock = Boolean(unlockFreeActivity);
+
+    if (status === 'passed') {
+        let unlockRecord = null;
+        if (shouldUnlock) {
+            unlockRecord = dataStore.grantStudentUnlock(student.id, {
+                level: 'passed',
+                reason: cleanFeedback || '作业检查合格',
+                source
+            });
+        }
+
+        let coinsAdded = 0;
+        let latestPet = student.pet;
+        if (!hasHomeworkRewardToday(student.id)) {
+            const rewardRes = applyStudentScoreChange(student.id, {
+                rawCoinsDelta: 2,
+                fullnessDelta: 0,
+                reason: '课堂作业检查合格奖励',
+                logType: 'homework_reward',
+                operator: '作业平台'
+            });
+            coinsAdded = rewardRes?.coinsDelta ?? 2;
+            latestPet = rewardRes?.student?.pet || latestPet;
+        }
+
+        if (shouldUnlock) {
+            broadcaster.sendToStudent(student.id, 'personal_unlock_update', {
+                unlocked: true,
+                level: 'passed',
+                unlock: unlockRecord,
+                feedback: cleanFeedback,
+                message: '🎉 作业检查合格！小宠物已开放自由活动！'
+            });
+            broadcaster.broadcastToTeachers('homework_unlock_update', {
+                studentId: student.id,
+                displayName: student.displayName,
+                unlock: unlockRecord
+            });
+        }
+
+        return res.json({
+            success: true,
+            applied: true,
+            status: 'passed',
+            username,
+            displayName: student.displayName,
+            unlocked: shouldUnlock,
+            coinsAdded,
+            unlock: unlockRecord,
+            pet: latestPet
+        });
+    }
+
+    if (status === 'good') {
+        let unlockRecord = null;
+        if (shouldUnlock) {
+            unlockRecord = dataStore.grantStudentUnlock(student.id, {
+                level: 'good',
+                reason: cleanFeedback || '作业检查良好',
+                source
+            });
+        }
+
+        let coinsAdded = 0;
+        let latestPet = student.pet;
+        if (!hasHomeworkRewardToday(student.id)) {
+            const baseRes = applyStudentScoreChange(student.id, {
+                rawCoinsDelta: 2,
+                fullnessDelta: 0,
+                reason: '课堂作业检查合格奖励',
+                logType: 'homework_reward',
+                operator: '作业平台'
+            });
+            coinsAdded += baseRes?.coinsDelta ?? 2;
+            latestPet = baseRes?.student?.pet || latestPet;
+        }
+        if (!hasHomeworkGoodRewardToday(student.id) && !hasHomeworkExcellentRewardToday(student.id)) {
+            const goodRes = applyStudentScoreChange(student.id, {
+                rawCoinsDelta: 1,
+                fullnessDelta: 0,
+                reason: '课堂作业良好奖励',
+                logType: 'homework_good_reward',
+                operator: '作业平台'
+            });
+            coinsAdded += goodRes?.coinsDelta ?? 1;
+            latestPet = goodRes?.student?.pet || latestPet;
+        }
+
+        if (shouldUnlock) {
+            broadcaster.sendToStudent(student.id, 'personal_unlock_update', {
+                unlocked: true,
+                level: 'good',
+                unlock: unlockRecord,
+                feedback: cleanFeedback,
+                message: '👍 做得不错！作业获评良好，小宠物已开放自由活动！'
+            });
+            broadcaster.broadcastToTeachers('homework_unlock_update', {
+                studentId: student.id,
+                displayName: student.displayName,
+                unlock: unlockRecord
+            });
+        }
+
+        return res.json({
+            success: true,
+            applied: true,
+            status: 'good',
+            username,
+            displayName: student.displayName,
+            unlocked: shouldUnlock,
+            coinsAdded,
+            unlock: unlockRecord,
+            pet: latestPet
+        });
+    }
+
+    if (status === 'excellent') {
+        let unlockRecord = null;
+        if (shouldUnlock) {
+            unlockRecord = dataStore.grantStudentUnlock(student.id, {
+                level: 'excellent',
+                reason: cleanFeedback || '作业检查优秀',
+                source
+            });
+        }
+
+        let coinsAdded = 0;
+        let latestPet = student.pet;
+        if (!hasHomeworkRewardToday(student.id)) {
+            const baseRes = applyStudentScoreChange(student.id, {
+                rawCoinsDelta: 2,
+                fullnessDelta: 0,
+                reason: '课堂作业检查合格奖励',
+                logType: 'homework_reward',
+                operator: '作业平台'
+            });
+            coinsAdded += baseRes?.coinsDelta ?? 2;
+            latestPet = baseRes?.student?.pet || latestPet;
+        }
+        if (!hasHomeworkExcellentRewardToday(student.id)) {
+            const alreadyGood = hasHomeworkGoodRewardToday(student.id);
+            const bonusCoins = alreadyGood ? 2 : 3;
+            const bonusRes = applyStudentScoreChange(student.id, {
+                rawCoinsDelta: bonusCoins,
+                fullnessDelta: 0,
+                reason: '课堂作业优秀奖励',
+                logType: 'homework_excellent_reward',
+                operator: '作业平台'
+            });
+            coinsAdded += bonusRes?.coinsDelta ?? bonusCoins;
+            latestPet = bonusRes?.student?.pet || latestPet;
+        }
+
+        if (shouldUnlock) {
+            broadcaster.sendToStudent(student.id, 'personal_unlock_update', {
+                unlocked: true,
+                level: 'excellent',
+                unlock: unlockRecord,
+                feedback: cleanFeedback,
+                message: '🌟 太棒了！作业获评优秀，小宠物已开放自由活动！'
+            });
+            broadcaster.broadcastToTeachers('homework_unlock_update', {
+                studentId: student.id,
+                displayName: student.displayName,
+                unlock: unlockRecord
+            });
+        }
+
+        broadcaster.broadcastAll('homework_excellent', {
+            studentId: student.id,
+            displayName: student.displayName,
+            feedback: cleanFeedback || '作业表现优秀！'
+        });
+
+        return res.json({
+            success: true,
+            applied: true,
+            status: 'excellent',
+            username,
+            displayName: student.displayName,
+            unlocked: shouldUnlock,
+            coinsAdded,
+            unlock: unlockRecord,
+            pet: latestPet
+        });
+    }
+
+    // status === 'rejected'
+    const revoked = dataStore.revokeStudentUnlock(student.id);
+    dataStore.addLog(
+        'homework_rejected',
+        `作业被打回修改，收回个人自由活动权限${cleanFeedback ? `（原因：${cleanFeedback}）` : ''}`,
+        student.id,
+        student.displayName,
+        source === 'teacher' ? '教师' : '作业平台'
+    );
+
+    broadcaster.sendToStudent(student.id, 'personal_unlock_update', {
+        unlocked: false,
+        level: 'rejected',
+        unlock: null,
+        feedback: cleanFeedback,
+        message: cleanFeedback
+            ? `⚠️ 作业需修改：${cleanFeedback}（自由活动已暂时收回）`
+            : '⚠️ 作业被打回修改，小宠物自由活动已暂时收回'
+    });
+    broadcaster.broadcastToTeachers('homework_unlock_update', {
+        studentId: student.id,
+        displayName: student.displayName,
+        unlock: null
+    });
+
+    return res.json({
+        success: true,
+        applied: true,
+        status: 'rejected',
+        username,
+        displayName: student.displayName,
+        unlocked: false,
+        revoked
     });
 });
 
