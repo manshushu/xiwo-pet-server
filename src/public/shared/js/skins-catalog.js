@@ -386,6 +386,7 @@ const BACKGROUNDS_CATALOG = [
         name: '阳光木屋庭院',
         style: 'cozy',
         styleLabel: '🌸 暖萌森友',
+        themeSet: 'campus_trend',
         price: 0,
         reqLevel: 1,
         bgUrl: '/shared/assets/scenes/sunny_courtyard.png',
@@ -398,7 +399,8 @@ const BACKGROUNDS_CATALOG = [
         name: '翠竹温泉庭院',
         style: 'cozy',
         styleLabel: '🌸 暖萌森友',
-        price: 15,
+        themeSet: 'guofeng_xian',
+        price: 10,
         reqLevel: 1,
         bgUrl: '/shared/assets/scenes/bamboo_hotspring.png',
         icon: '🎋',
@@ -410,7 +412,8 @@ const BACKGROUNDS_CATALOG = [
         name: '极光冰雪乐园',
         style: 'cozy',
         styleLabel: '🌸 暖萌森友',
-        price: 20,
+        themeSet: 'guofeng_xian',
+        price: 12,
         reqLevel: 1,
         bgUrl: '/shared/assets/scenes/aurora_snow.png',
         icon: '❄️',
@@ -422,7 +425,8 @@ const BACKGROUNDS_CATALOG = [
         name: '星云浮空仙岛',
         style: 'cozy',
         styleLabel: '🌸 暖萌森友',
-        price: 25,
+        themeSet: 'sweet_magic',
+        price: 14,
         reqLevel: 2,
         bgUrl: '/shared/assets/scenes/magic_cloud.png',
         icon: '☁️',
@@ -434,7 +438,8 @@ const BACKGROUNDS_CATALOG = [
         name: '樱花野餐草坪',
         style: 'cozy',
         styleLabel: '🌸 暖萌森友',
-        price: 28,
+        themeSet: 'sweet_magic',
+        price: 15,
         reqLevel: 1,
         bgUrl: '/shared/assets/scenes/sakura_picnic.png',
         icon: '🌸',
@@ -446,7 +451,8 @@ const BACKGROUNDS_CATALOG = [
         name: '云朵甜品小屋',
         style: 'cozy',
         styleLabel: '🌸 暖萌森友',
-        price: 32,
+        themeSet: 'sweet_magic',
+        price: 16,
         reqLevel: 2,
         bgUrl: '/shared/assets/scenes/cloud_bakery.png',
         icon: '🍰',
@@ -458,7 +464,8 @@ const BACKGROUNDS_CATALOG = [
         name: '星空树屋露台',
         style: 'cozy',
         styleLabel: '🌸 暖萌森友',
-        price: 36,
+        themeSet: 'campus_trend',
+        price: 18,
         reqLevel: 2,
         bgUrl: '/shared/assets/scenes/starry_treehouse.png',
         icon: '🌙',
@@ -470,7 +477,8 @@ const BACKGROUNDS_CATALOG = [
         name: '潮玩科幻太空舱',
         style: 'cyber',
         styleLabel: '⚡ 酷炫电竞',
-        price: 20,
+        themeSet: 'cyber_tech',
+        price: 12,
         reqLevel: 1,
         bgUrl: '/shared/assets/scenes/cyber_lab.png',
         icon: '🚀',
@@ -482,7 +490,8 @@ const BACKGROUNDS_CATALOG = [
         name: '霓虹电竞指挥室',
         style: 'cyber',
         styleLabel: '⚡ 酷炫电竞',
-        price: 32,
+        themeSet: 'cyber_tech',
+        price: 16,
         reqLevel: 1,
         bgUrl: '/shared/assets/scenes/esports_room.png',
         icon: '🎮',
@@ -494,7 +503,8 @@ const BACKGROUNDS_CATALOG = [
         name: '未来科创工坊',
         style: 'cyber',
         styleLabel: '⚡ 酷炫电竞',
-        price: 36,
+        themeSet: 'cyber_tech',
+        price: 18,
         reqLevel: 2,
         bgUrl: '/shared/assets/scenes/cyber_maker.png',
         icon: '🔬',
@@ -506,7 +516,8 @@ const BACKGROUNDS_CATALOG = [
         name: '星际机甲格纳库',
         style: 'cyber',
         styleLabel: '⚡ 酷炫电竞',
-        price: 45,
+        themeSet: 'cyber_tech',
+        price: 24,
         reqLevel: 3,
         bgUrl: '/shared/assets/scenes/mecha_hangar.png',
         icon: '🤖',
@@ -521,6 +532,7 @@ const FRAMES_CATALOG = [
         name: '原木基础框',
         style: 'cozy',
         styleLabel: '🌸 暖萌森友',
+        themeSet: 'campus_trend',
         price: 0,
         reqLevel: 1,
         icon: '🪵',
@@ -532,7 +544,8 @@ const FRAMES_CATALOG = [
         name: '樱花花环框',
         style: 'cozy',
         styleLabel: '🌸 暖萌森友',
-        price: 18,
+        themeSet: 'sweet_magic',
+        price: 10,
         reqLevel: 1,
         icon: '🌸',
         tag: '春日限定',
@@ -543,7 +556,8 @@ const FRAMES_CATALOG = [
         name: '森友青竹框',
         style: 'cozy',
         styleLabel: '🌸 暖萌森友',
-        price: 22,
+        themeSet: 'guofeng_xian',
+        price: 12,
         reqLevel: 1,
         icon: '🎋',
         tag: '森系清新',
@@ -554,7 +568,8 @@ const FRAMES_CATALOG = [
         name: '马卡龙甜心框',
         style: 'cozy',
         styleLabel: '🌸 暖萌森友',
-        price: 28,
+        themeSet: 'sweet_magic',
+        price: 15,
         reqLevel: 2,
         icon: '🧁',
         tag: '甜系少女',
@@ -565,7 +580,8 @@ const FRAMES_CATALOG = [
         name: '赛博霓虹框',
         style: 'cyber',
         styleLabel: '⚡ 酷炫电竞',
-        price: 24,
+        themeSet: 'cyber_tech',
+        price: 14,
         reqLevel: 1,
         icon: '💠',
         tag: '人气热销',
@@ -576,7 +592,8 @@ const FRAMES_CATALOG = [
         name: '星际机甲框',
         style: 'cyber',
         styleLabel: '⚡ 酷炫电竞',
-        price: 34,
+        themeSet: 'cyber_tech',
+        price: 18,
         reqLevel: 2,
         icon: '🛡️',
         tag: '硬核科技',
@@ -587,7 +604,8 @@ const FRAMES_CATALOG = [
         name: '电竞幻彩框',
         style: 'cyber',
         styleLabel: '⚡ 酷炫电竞',
-        price: 38,
+        themeSet: 'cyber_tech',
+        price: 20,
         reqLevel: 2,
         icon: '🎮',
         tag: '排面拉满',
@@ -598,7 +616,8 @@ const FRAMES_CATALOG = [
         name: '星耀鎏金框',
         style: 'cyber',
         styleLabel: '⚡ 酷炫电竞',
-        price: 45,
+        themeSet: 'guofeng_xian',
+        price: 24,
         reqLevel: 4,
         icon: '👑',
         tag: '巅峰荣耀',
@@ -612,6 +631,7 @@ const TITLES_CATALOG = [
         name: '课堂萌新',
         style: 'cozy',
         styleLabel: '🌸 暖萌森友',
+        themeSet: 'campus_trend',
         price: 0,
         reqLevel: 1,
         icon: '🌱',
@@ -622,7 +642,8 @@ const TITLES_CATALOG = [
         name: '专注小能手',
         style: 'cozy',
         styleLabel: '🌸 暖萌森友',
-        price: 12,
+        themeSet: 'campus_trend',
+        price: 8,
         reqLevel: 1,
         icon: '📘',
         desc: '上课专心致志，笔记记得又快又好。'
@@ -632,7 +653,8 @@ const TITLES_CATALOG = [
         name: '暖萌饲养员',
         style: 'cozy',
         styleLabel: '🌸 暖萌森友',
-        price: 18,
+        themeSet: 'sweet_magic',
+        price: 10,
         reqLevel: 1,
         icon: '🐾',
         desc: '把小宠物照顾得白白胖胖、心情满分。'
@@ -642,7 +664,8 @@ const TITLES_CATALOG = [
         name: '全勤小标兵',
         style: 'cozy',
         styleLabel: '🌸 暖萌森友',
-        price: 24,
+        themeSet: 'campus_trend',
+        price: 12,
         reqLevel: 2,
         icon: '🏅',
         desc: '每节课都精神饱满，从不掉队。'
@@ -652,7 +675,8 @@ const TITLES_CATALOG = [
         name: '庭院造梦师',
         style: 'cozy',
         styleLabel: '🌸 暖萌森友',
-        price: 34,
+        themeSet: 'sweet_magic',
+        price: 16,
         reqLevel: 2,
         icon: '🏡',
         desc: '审美在线，把小窝布置得像童话世界。'
@@ -662,7 +686,8 @@ const TITLES_CATALOG = [
         name: '闪电响应王',
         style: 'cyber',
         styleLabel: '⚡ 酷炫电竞',
-        price: 20,
+        themeSet: 'cyber_tech',
+        price: 10,
         reqLevel: 1,
         icon: '⚡',
         desc: '老师一提问就举手，手速和反应都超快！'
@@ -672,7 +697,8 @@ const TITLES_CATALOG = [
         name: '未来科创家',
         style: 'cyber',
         styleLabel: '⚡ 酷炫电竞',
-        price: 26,
+        themeSet: 'cyber_tech',
+        price: 14,
         reqLevel: 2,
         icon: '🔬',
         desc: '热爱信息科技与编程，脑洞大开。'
@@ -682,7 +708,8 @@ const TITLES_CATALOG = [
         name: '王牌机师',
         style: 'cyber',
         styleLabel: '⚡ 酷炫电竞',
-        price: 32,
+        themeSet: 'cyber_tech',
+        price: 16,
         reqLevel: 2,
         icon: '🚀',
         desc: '驾驭科技与梦想，向星辰大海出发。'
@@ -692,7 +719,8 @@ const TITLES_CATALOG = [
         name: '课堂MVP',
         style: 'cyber',
         styleLabel: '⚡ 酷炫电竞',
-        price: 38,
+        themeSet: 'guofeng_xian',
+        price: 20,
         reqLevel: 3,
         icon: '🏆',
         desc: '小组协作与课堂表现全场最佳！'
@@ -702,7 +730,8 @@ const TITLES_CATALOG = [
         name: '满级传说',
         style: 'cyber',
         styleLabel: '⚡ 酷炫电竞',
-        price: 45,
+        themeSet: 'guofeng_xian',
+        price: 24,
         reqLevel: 5,
         icon: '👑',
         desc: '实力与颜值兼具的全班传奇人物。'
@@ -729,6 +758,231 @@ const LEADERBOARD_TYPES = [
     { id: 'grade', name: '同年级总榜', icon: '🏫', unit: '荣耀值', desc: '跨班同年级小伙伴综合荣耀大比拼' }
 ];
 
+// ── 装扮中心升级：展台底座 / 悬浮随从 / 伴生光效 / 异色涂装 / 御三家限定皮肤 / 庭院摆件 / 套装与盲盒 ──
+const BASES_CATALOG = [
+    { id: 'base_none', name: '无底座', style: 'cozy', styleLabel: '🌸 暖萌森友', themeSet: 'campus_trend', price: 0, reqLevel: 1, icon: '⭕', desc: '简洁自然站立，无额外展台底座。' },
+    { id: 'base_wood_moss', name: '森林原木台', style: 'cozy', styleLabel: '🌸 暖萌森友', themeSet: 'campus_trend', price: 6, reqLevel: 1, icon: '🪵', desc: '点缀青苔与小蘑菇的温润原木展台。' },
+    { id: 'base_sakura_pad', name: '樱花软萌垫', style: 'cozy', styleLabel: '🌸 暖萌森友', themeSet: 'sweet_magic', price: 10, reqLevel: 1, icon: '🌸', desc: '粉嫩花瓣环绕的奶油软垫展台。' },
+    { id: 'base_cyber_holo', name: '全息矩阵盘', style: 'cyber', styleLabel: '⚡ 酷炫电竞', themeSet: 'cyber_tech', price: 12, reqLevel: 1, icon: '💠', desc: '散发霓虹青蓝光环的未来科技浮空盘。' },
+    { id: 'base_aurora_ice', name: '极光水晶座', style: 'cozy', styleLabel: '🌸 暖萌森友', themeSet: 'guofeng_xian', price: 14, reqLevel: 1, icon: '❄️', desc: '冰晶棱面折射极光的梦幻玉石底座。' },
+    { id: 'base_gold_pedestal', name: '黄金荣耀台', style: 'cyber', styleLabel: '⚡ 酷炫电竞', themeSet: 'cyber_tech', price: 0, reqLevel: 1, unlockType: 'milestone', milestoneKey: 'rank_gold', milestoneDesc: '段位达到「黄金护卫」自动解锁', icon: '🏆', desc: '【里程碑免费】闪耀星芒的黄金荣誉领奖台。' },
+    { id: 'base_mythic_lotus', name: '传世星辉台', style: 'cozy', styleLabel: '🌸 暖萌森友', themeSet: 'sweet_magic', price: 0, reqLevel: 1, unlockType: 'milestone', milestoneKey: 'dex_1', milestoneDesc: '点亮 1 个满级图鉴自动解锁', icon: '🪷', desc: '【里程碑免费】莲瓣流光的传世星辉圣座。' }
+];
+
+const FLOATERS_CATALOG = [
+    { id: 'float_none', name: '无随从', style: 'cozy', styleLabel: '🌸 暖萌森友', themeSet: 'campus_trend', price: 0, reqLevel: 1, icon: '⭕', desc: '暂不携带肩侧悬浮随从。' },
+    { id: 'float_book', name: '浮空学霸书', style: 'cozy', styleLabel: '🌸 暖萌森友', themeSet: 'campus_trend', price: 0, reqLevel: 1, imgUrl: '/shared/assets/acc/hand_book.png', icon: '📘', desc: '免费基础随从！A+ 满分笔记时刻伴飞。' },
+    { id: 'float_balloon', name: '梦幻小气球', style: 'cozy', styleLabel: '🌸 暖萌森友', themeSet: 'campus_trend', price: 6, reqLevel: 1, imgUrl: '/shared/assets/acc/hand_balloon.png', icon: '🎈', desc: '轻飘飘的糖果色派对气球。' },
+    { id: 'float_boba', name: '快乐波霸茶', style: 'cozy', styleLabel: '🌸 暖萌森友', themeSet: 'campus_trend', price: 8, reqLevel: 1, imgUrl: '/shared/assets/acc/hand_boba.png', icon: '🧋', desc: '课间补给必备！悬浮珍珠奶茶。' },
+    { id: 'float_gamepad', name: '悬浮潮玩机', style: 'cyber', styleLabel: '⚡ 酷炫电竞', themeSet: 'cyber_tech', price: 10, reqLevel: 1, imgUrl: '/shared/assets/acc/hand_gamepad_boba.png', icon: '🎮', desc: '掌机随行，编程与游戏灵感随时在线。' },
+    { id: 'float_sword', name: '浮游能量剑', style: 'cyber', styleLabel: '⚡ 酷炫电竞', themeSet: 'cyber_tech', price: 14, reqLevel: 1, imgUrl: '/shared/assets/acc/hand_energy_sword.png', icon: '⚔️', desc: '量子蓝光浮游刃，守护课堂专注力。' },
+    { id: 'float_moon_wand', name: '星月悬浮杖', style: 'cozy', styleLabel: '🌸 暖萌森友', themeSet: 'sweet_magic', price: 14, reqLevel: 1, imgUrl: '/shared/assets/acc/hand_moon_wand.png', icon: '🌙', desc: '流转金粉星光的魔法弯月法杖。' },
+    { id: 'float_jade_fan', name: '御风翠玉扇', style: 'cozy', styleLabel: '🌸 暖萌森友', themeSet: 'guofeng_xian', price: 12, reqLevel: 1, imgUrl: '/shared/assets/acc/hand_jade_fan.png', icon: '🪭', desc: '温润翠玉竹骨折扇，自带儒雅侠气。' },
+    { id: 'float_star_drone', name: '科创星光无人机', style: 'cyber', styleLabel: '⚡ 酷炫电竞', themeSet: 'cyber_tech', price: 0, reqLevel: 1, svgType: 'drone', unlockType: 'milestone', milestoneKey: 'checkin_3', milestoneDesc: '累计签到 3 天自动解锁', icon: '🛸', desc: '【里程碑免费】双旋翼智能跟拍小无人机。' }
+];
+
+const AURAS_CATALOG = [
+    { id: 'aura_none', name: '无光效', style: 'cozy', styleLabel: '🌸 暖萌森友', themeSet: 'campus_trend', price: 0, reqLevel: 1, icon: '⭕', desc: '保持清爽原貌，不开启伴生光效。' },
+    { id: 'aura_stars', name: '璀璨星轨环', style: 'cozy', styleLabel: '🌸 暖萌森友', themeSet: 'campus_trend', price: 0, reqLevel: 1, icon: '🌟', desc: '免费基础光效，金色星星轻盈环绕。' },
+    { id: 'aura_sakura', name: '浪漫樱花雨', style: 'cozy', styleLabel: '🌸 暖萌森友', themeSet: 'sweet_magic', price: 0, reqLevel: 1, icon: '🌸', desc: '免费基础光效，粉色樱花瓣缓缓飘落。' },
+    { id: 'aura_notes', name: '欢快音符律', style: 'cozy', styleLabel: '🌸 暖萌森友', themeSet: 'campus_trend', price: 0, reqLevel: 1, icon: '🎵', desc: '免费基础光效，灵动音符随呼吸跃动。' },
+    { id: 'aura_fire', name: '烈焰觉醒气', style: 'cyber', styleLabel: '⚡ 酷炫电竞', themeSet: 'guofeng_xian', price: 0, reqLevel: 1, icon: '🔥', desc: '免费基础光效，燃起炽热金红星火。' },
+    { id: 'aura_snow', name: '晶莹雪花舞', style: 'cozy', styleLabel: '🌸 暖萌森友', themeSet: 'guofeng_xian', price: 0, reqLevel: 1, icon: '❄️', desc: '免费基础光效，剔透冰晶雪花飘舞。' },
+    { id: 'aura_cyber_ring', name: '量子光环阵', style: 'cyber', styleLabel: '⚡ 酷炫电竞', themeSet: 'cyber_tech', price: 12, reqLevel: 1, icon: '⚛️', desc: '双层青紫赛博旋转阵，科技感拉满。' },
+    { id: 'aura_guofeng_cloud', name: '祥云瑞气圈', style: 'cozy', styleLabel: '🌸 暖萌森友', themeSet: 'guofeng_xian', price: 12, reqLevel: 1, icon: '☁️', desc: '金纹祥云流转，瑞气千条护体。' },
+    { id: 'aura_rainbow_halo', name: '传世彩虹神辉', style: 'cozy', styleLabel: '🌸 暖萌森友', themeSet: 'sweet_magic', price: 0, reqLevel: 1, unlockType: 'milestone', milestoneKey: 'level_7', milestoneDesc: '宠物升至 Lv.7（三阶进化）自动解锁', icon: '🌈', desc: '【里程碑免费】七彩霓虹双环与流光星芒。' }
+];
+
+const PALETTES_CATALOG = [
+    { id: 'palette_original', name: '原生涂装', style: 'cozy', styleLabel: '🌸 暖萌森友', themeSet: 'campus_trend', price: 0, reqLevel: 1, icon: '🎨', swatch: '#ff9800', filter: '', hue: 0, desc: '官方原版经典配色。' },
+    { id: 'palette_sakura', name: '樱花限定色', style: 'cozy', styleLabel: '🌸 暖萌森友', themeSet: 'sweet_magic', price: 8, reqLevel: 1, icon: '🎨', swatch: '#f472b6', filter: 'hue-rotate(305deg) saturate(1.12) brightness(1.04)', hue: 305, desc: '温柔粉彩樱花马卡龙涂装。' },
+    { id: 'palette_glacier', name: '冰晶闪光色', style: 'cyber', styleLabel: '⚡ 酷炫电竞', themeSet: 'cyber_tech', price: 8, reqLevel: 1, icon: '🎨', swatch: '#38bdf8', filter: 'hue-rotate(178deg) saturate(1.08) brightness(1.05)', hue: 178, desc: '通透清凉的极地冰蓝闪光版。' },
+    { id: 'palette_mint', name: '薄荷森系色', style: 'cozy', styleLabel: '🌸 暖萌森友', themeSet: 'campus_trend', price: 8, reqLevel: 1, icon: '🎨', swatch: '#34d399', filter: 'hue-rotate(95deg) saturate(1.05) brightness(1.03)', hue: 95, desc: '清新治愈的薄荷青草配色。' },
+    { id: 'palette_violet', name: '暗夜霓虹紫', style: 'cyber', styleLabel: '⚡ 酷炫电竞', themeSet: 'cyber_tech', price: 11, reqLevel: 1, icon: '🎨', swatch: '#a855f7', filter: 'hue-rotate(245deg) saturate(1.18) brightness(0.98)', hue: 245, desc: '神秘炫酷的幻紫电竞涂装。' },
+    { id: 'palette_gold', name: '鎏金闪耀版', style: 'cozy', styleLabel: '🌸 暖萌森友', themeSet: 'guofeng_xian', price: 0, reqLevel: 1, icon: '✨', unlockType: 'milestone', milestoneKey: 'rank_silver', milestoneDesc: '段位达到「白银伙伴」自动解锁', swatch: '#fbbf24', filter: 'hue-rotate(28deg) saturate(1.35) brightness(1.08)', hue: 28, desc: '【里程碑免费】金光熠熠的闪耀纪念版。' },
+    { id: 'palette_obsidian', name: '玄晶隐藏色', style: 'cyber', styleLabel: '⚡ 酷炫电竞', themeSet: 'guofeng_xian', price: 14, reqLevel: 2, icon: '🎨', swatch: '#475569', filter: 'hue-rotate(210deg) saturate(0.75) contrast(1.12) brightness(0.92)', hue: 210, desc: '沉稳高级的深空玄晶隐藏款。' }
+];
+
+const THEME_SKINS_CATALOG = [
+    {
+        id: 'skin_fox_mecha',
+        name: '星际机甲·焰尾狐',
+        forSpecies: 'starter_fire_fox',
+        price: 35,
+        reqLevel: 3,
+        style: 'cyber',
+        styleLabel: '⚡ 酷炫电竞',
+        themeSet: 'cyber_tech',
+        imgUrl: '/shared/assets/skins/skin_fox_mecha.png',
+        icon: '🤖',
+        desc: '白蓝流线型机甲肩甲配全息护目镜，御三家火狐专属整套手办皮肤！'
+    },
+    {
+        id: 'skin_fox_wuxia',
+        name: '红尘侠客·焰尾狐',
+        forSpecies: 'starter_fire_fox',
+        price: 35,
+        reqLevel: 3,
+        style: 'cozy',
+        styleLabel: '🌸 暖萌森友',
+        themeSet: 'guofeng_xian',
+        imgUrl: '/shared/assets/skins/skin_fox_wuxia.png',
+        icon: '🎋',
+        desc: '赤金纹饰侠客斗篷、玉佩腰带与背挂竹笠，火狐专属国风手办皮肤！'
+    },
+    {
+        id: 'skin_penguin_mage',
+        name: '星辰大法师·企鹅',
+        forSpecies: 'starter_water_penguin',
+        price: 35,
+        reqLevel: 3,
+        style: 'cozy',
+        styleLabel: '🌸 暖萌森友',
+        themeSet: 'sweet_magic',
+        imgUrl: '/shared/assets/skins/skin_penguin_mage.png',
+        icon: '🧙',
+        desc: '紫金星纹尖顶巫师帽配星光披风与星盘，企鹅专属魔法手办皮肤！'
+    },
+    {
+        id: 'skin_penguin_cyber',
+        name: '霓虹电竞·企鹅',
+        forSpecies: 'starter_water_penguin',
+        price: 35,
+        reqLevel: 3,
+        style: 'cyber',
+        styleLabel: '⚡ 酷炫电竞',
+        themeSet: 'cyber_tech',
+        imgUrl: '/shared/assets/skins/skin_penguin_cyber.png',
+        icon: '🎧',
+        desc: '发光猫耳电竞耳机与潮酷机能夹克，企鹅专属赛博手办皮肤！'
+    },
+    {
+        id: 'skin_dino_knight',
+        name: '翡翠圣骑·小恐龙',
+        forSpecies: 'starter_grass_dino',
+        price: 35,
+        reqLevel: 3,
+        style: 'cozy',
+        styleLabel: '🌸 暖萌森友',
+        themeSet: 'guofeng_xian',
+        imgUrl: '/shared/assets/skins/skin_dino_knight.png',
+        icon: '🛡️',
+        desc: '翠绿鎏金圣骑护甲、小盾牌与叶冠，恐龙专属勇者手办皮肤！'
+    },
+    {
+        id: 'skin_dino_campus',
+        name: '科创学霸·小恐龙',
+        forSpecies: 'starter_grass_dino',
+        price: 35,
+        reqLevel: 3,
+        style: 'cozy',
+        styleLabel: '🌸 暖萌森友',
+        themeSet: 'campus_trend',
+        imgUrl: '/shared/assets/skins/skin_dino_campus.png',
+        icon: '🎓',
+        desc: '学院风小马甲、圆金眼镜与科创社团徽章，恐龙专属校园手办皮肤！'
+    }
+];
+
+const YARD_DECOR_CATALOG = [
+    // 左侧摆件槽 (left)
+    { id: 'decor_left_plant', name: '向阳绿植盆栽', slot: 'left', slotLabel: '左侧摆件', style: 'cozy', styleLabel: '🌸 暖萌森友', themeSet: 'campus_trend', price: 0, icon: '🪴', desc: '免费基础小窝绿植，生机勃勃。' },
+    { id: 'decor_left_bookshelf', name: '学霸迷你书架', slot: 'left', slotLabel: '左侧摆件', style: 'cozy', styleLabel: '🌸 暖萌森友', themeSet: 'campus_trend', price: 8, icon: '📚', desc: '摆满编程与科学图册的原木书架。' },
+    { id: 'decor_left_holo_globe', name: '全息星际地球仪', slot: 'left', slotLabel: '左侧摆件', style: 'cyber', styleLabel: '⚡ 酷炫电竞', themeSet: 'cyber_tech', price: 12, icon: '🌐', desc: '悬浮旋转的青蓝色全息投影地球仪。' },
+    { id: 'decor_left_sakura_tea', name: '樱花茶话小桌', slot: 'left', slotLabel: '左侧摆件', style: 'cozy', styleLabel: '🌸 暖萌森友', themeSet: 'sweet_magic', price: 12, icon: '🍵', desc: '摆着草莓点心和热茶的精致小茶桌。' },
+    // 右侧摆件槽 (right)
+    { id: 'decor_right_trophy', name: '荣耀奖杯陈列架', slot: 'right', slotLabel: '右侧摆件', style: 'cozy', styleLabel: '🌸 暖萌森友', themeSet: 'campus_trend', price: 10, icon: '🏆', desc: '闪闪发光的班级荣誉奖杯展示台。' },
+    { id: 'decor_right_pc', name: '双屏科创工作站', slot: 'right', slotLabel: '右侧摆件', style: 'cyber', styleLabel: '⚡ 酷炫电竞', themeSet: 'cyber_tech', price: 15, icon: '🖥️', desc: 'RGB 氛围灯双屏电脑桌，代码写不停！' },
+    { id: 'decor_right_lantern_stand', name: '古风石灯笼架', slot: 'right', slotLabel: '右侧摆件', style: 'cozy', styleLabel: '🌸 暖萌森友', themeSet: 'guofeng_xian', price: 12, icon: '🏮', desc: '暖光摇曳的庭院竹木宫灯架。' },
+    { id: 'decor_right_cake_cart', name: '甜品推车小摊', slot: 'right', slotLabel: '右侧摆件', style: 'cozy', styleLabel: '🌸 暖萌森友', themeSet: 'sweet_magic', price: 12, icon: '🧁', desc: '满载马卡龙和纸杯蛋糕的梦幻小推车。' },
+    // 顶部挂饰槽 (top)
+    { id: 'decor_top_flags', name: '彩色派对三角旗', slot: 'top', slotLabel: '顶部挂饰', style: 'cozy', styleLabel: '🌸 暖萌森友', themeSet: 'campus_trend', price: 6, icon: '🎏', desc: '随风轻摆的欢快彩色小旗串。' },
+    { id: 'decor_top_neon_sign', name: '赛博霓虹灯牌', slot: 'top', slotLabel: '顶部挂饰', style: 'cyber', styleLabel: '⚡ 酷炫电竞', themeSet: 'cyber_tech', price: 14, icon: '⚡', desc: '闪烁青紫光效的未来感科创灯牌。' },
+    { id: 'decor_top_star_lights', name: '星月暖光串灯', slot: 'top', slotLabel: '顶部挂饰', style: 'cozy', styleLabel: '🌸 暖萌森友', themeSet: 'sweet_magic', price: 10, icon: '✨', desc: '垂挂弯月与星星灯泡的童话灯串。' },
+    { id: 'decor_top_red_lantern', name: '双喜中国结灯笼', slot: 'top', slotLabel: '顶部挂饰', style: 'cozy', styleLabel: '🌸 暖萌森友', themeSet: 'guofeng_xian', price: 11, icon: '🧧', desc: '喜庆祥和的国风双灯笼挂饰。' }
+];
+
+const OUTFIT_SETS_CATALOG = [
+    { id: 'cyber_tech', name: '赛博科创', icon: '⚡', badgeText: '赛博科创套装', color: '#0284C7', bg: 'linear-gradient(90deg, #E0F2FE, #EDE9FE)', desc: '凑齐任意 3 件赛博科创风装扮，激活大屏套装流光角标 + 收藏度额外 +3' },
+    { id: 'sweet_magic', name: '甜美魔法', icon: '🌸', badgeText: '甜美魔法套装', color: '#DB2777', bg: 'linear-gradient(90deg, #FCE7F3, #FEF3C7)', desc: '凑齐任意 3 件甜美魔法风装扮，激活大屏套装流光角标 + 收藏度额外 +3' },
+    { id: 'guofeng_xian', name: '国风仙侠', icon: '🏮', badgeText: '国风仙侠套装', color: '#B45309', bg: 'linear-gradient(90deg, #FEF3C7, #DCFCE7)', desc: '凑齐任意 3 件国风仙侠风装扮，激活大屏套装流光角标 + 收藏度额外 +3' },
+    { id: 'campus_trend', name: '潮玩校园', icon: '🎓', badgeText: '潮玩校园套装', color: '#059669', bg: 'linear-gradient(90deg, #D1FAE5, #DBEAFE)', desc: '凑齐任意 3 件潮玩校园风装扮，激活大屏套装流光角标 + 收藏度额外 +3' }
+];
+
+const GACHA_CONFIG = {
+    cost: 8,
+    dailyLimit: 5,
+    duplicateRefundCoins: 4,
+    duplicateShards: 1,
+    normalExchangeShards: 4,
+    normalMaxPrice: 20,
+    themeSkinExchangeShards: 8
+};
+
+function resolveActiveOutfitSet(pet = {}) {
+    const counts = { cyber_tech: 0, sweet_magic: 0, guofeng_xian: 0, campus_trend: 0 };
+    const addTheme = (themeSet) => {
+        if (themeSet && Object.prototype.hasOwnProperty.call(counts, themeSet)) {
+            counts[themeSet] += 1;
+        }
+    };
+
+    const bgId = pet.currentBackground;
+    if (bgId) {
+        const bg = BACKGROUNDS_CATALOG.find(b => b.id === bgId);
+        if (bg) addTheme(bg.themeSet);
+    }
+    if (pet.currentFrame && pet.currentFrame !== 'default_wood') {
+        const fr = FRAMES_CATALOG.find(f => f.id === pet.currentFrame);
+        if (fr) addTheme(fr.themeSet);
+    }
+    if (pet.currentTitle && pet.currentTitle !== 'classroom_rookie') {
+        const ti = TITLES_CATALOG.find(t => t.id === pet.currentTitle);
+        if (ti) addTheme(ti.themeSet);
+    }
+    if (pet.currentBase && pet.currentBase !== 'base_none') {
+        const bs = BASES_CATALOG.find(b => b.id === pet.currentBase);
+        if (bs) addTheme(bs.themeSet);
+    }
+    if (pet.currentFloater && pet.currentFloater !== 'float_none') {
+        const fl = FLOATERS_CATALOG.find(f => f.id === pet.currentFloater);
+        if (fl) addTheme(fl.themeSet);
+    }
+    const auraId = pet.currentAura || (Array.isArray(pet.accessories) ? pet.accessories.find(a => String(a).startsWith('aura_')) : null);
+    if (auraId && auraId !== 'aura_none') {
+        const au = AURAS_CATALOG.find(a => a.id === auraId);
+        if (au) addTheme(au.themeSet);
+    }
+    if (pet.currentPalette && pet.currentPalette !== 'palette_original') {
+        const pl = PALETTES_CATALOG.find(p => p.id === pet.currentPalette);
+        if (pl) addTheme(pl.themeSet);
+    }
+    if (pet.currentThemeSkin) {
+        const ts = THEME_SKINS_CATALOG.find(s => s.id === pet.currentThemeSkin);
+        if (ts) addTheme(ts.themeSet);
+    }
+    if (pet.yardDecor && typeof pet.yardDecor === 'object') {
+        ['left', 'right', 'top'].forEach(slot => {
+            const did = pet.yardDecor[slot];
+            if (did) {
+                const dc = YARD_DECOR_CATALOG.find(d => d.id === did);
+                if (dc) addTheme(dc.themeSet);
+            }
+        });
+    }
+
+    let bestSet = null;
+    let bestCount = 0;
+    for (const setCfg of OUTFIT_SETS_CATALOG) {
+        const c = counts[setCfg.id] || 0;
+        if (c >= 3 && c > bestCount) {
+            bestCount = c;
+            bestSet = { ...setCfg, count: c, bonusCollection: 3 };
+        }
+    }
+    return { activeSet: bestSet, counts };
+}
+
 if (typeof window !== 'undefined') {
     window.SKINS_CATALOG = SKINS_CATALOG;
     window.FACES_CATALOG = FACES_CATALOG;
@@ -740,6 +994,15 @@ if (typeof window !== 'undefined') {
     window.TITLES_CATALOG = TITLES_CATALOG;
     window.RANKS_CATALOG = RANKS_CATALOG;
     window.LEADERBOARD_TYPES = LEADERBOARD_TYPES;
+    window.BASES_CATALOG = BASES_CATALOG;
+    window.FLOATERS_CATALOG = FLOATERS_CATALOG;
+    window.AURAS_CATALOG = AURAS_CATALOG;
+    window.PALETTES_CATALOG = PALETTES_CATALOG;
+    window.THEME_SKINS_CATALOG = THEME_SKINS_CATALOG;
+    window.YARD_DECOR_CATALOG = YARD_DECOR_CATALOG;
+    window.OUTFIT_SETS_CATALOG = OUTFIT_SETS_CATALOG;
+    window.GACHA_CONFIG = GACHA_CONFIG;
+    window.resolveActiveOutfitSet = resolveActiveOutfitSet;
 }
 
 if (typeof module !== 'undefined' && module.exports) {
@@ -753,6 +1016,15 @@ if (typeof module !== 'undefined' && module.exports) {
         FRAMES_CATALOG,
         TITLES_CATALOG,
         RANKS_CATALOG,
-        LEADERBOARD_TYPES
+        LEADERBOARD_TYPES,
+        BASES_CATALOG,
+        FLOATERS_CATALOG,
+        AURAS_CATALOG,
+        PALETTES_CATALOG,
+        THEME_SKINS_CATALOG,
+        YARD_DECOR_CATALOG,
+        OUTFIT_SETS_CATALOG,
+        GACHA_CONFIG,
+        resolveActiveOutfitSet
     };
 }

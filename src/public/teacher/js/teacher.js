@@ -16,14 +16,26 @@ class TeacherApp {
         this.isSyncingState = false;
         this.countdownTimer = null;
         this.remainingSeconds = null;
+        this.basePageTitle = document.title || '西沃智慧宠物 · 教师机管控台';
+        this.titleFlashTimer = null;
+        this.titleFlashFlag = false;
+        this.pendingOutfitsCount = 0;
+        this.notifyEnabled = localStorage.getItem('xiwo_teacher_notify_enabled') !== 'false';
 
         this.init();
     }
 
     async init() {
+        this.pwdResetQueue = { requests: [], trustedCount: 0, reviewCount: 0, totalCount: 0 };
+        this.initApprovalAlerts();
         this.bindLifecycleEvents();
         this.bindShortcuts();
-        await Promise.all([this.fetchData(), this.fetchClasses()]);
+        await Promise.all([
+            this.fetchData(),
+            this.fetchClasses(),
+            this.fetchPwdResetQueue(),
+            this.fetchPendingOutfitsCount()
+        ]);
         if (this.isRedirectingToLogin) return;
         this.initWebSocket();
         this.renderGrid();
@@ -105,6 +117,7 @@ class TeacherApp {
             this.updateHeaderState();
             this.updateTotalCount();
             this.renderGrid();
+            this.fetchPwdResetQueue();
             this.showToast(`已切换至 ${data.className}（${this.students.length}人）`);
         } else {
             if (!authExpired && !networkError) {
@@ -288,6 +301,8 @@ class TeacherApp {
         this.isSyncingState = true;
         try {
             const ok = await this.fetchData({ silentError: true });
+            this.fetchPwdResetQueue();
+            this.fetchPendingOutfitsCount();
             if (ok && !this.isRedirectingToLogin) {
                 this.renderGrid();
             }
@@ -310,14 +325,20 @@ class TeacherApp {
             if (document.visibilityState === 'visible') {
                 this.handlePageResume();
             }
+            this.updateTitleAlertState();
         });
         window.addEventListener('pageshow', () => {
             this.handlePageResume();
+            this.updateTitleAlertState();
         });
         window.addEventListener('focus', () => {
             if (document.visibilityState === 'visible') {
                 this.handlePageResume();
             }
+            this.updateTitleAlertState();
+        });
+        window.addEventListener('blur', () => {
+            this.updateTitleAlertState();
         });
         window.addEventListener('online', () => {
             this.handlePageResume();
@@ -346,20 +367,42 @@ class TeacherApp {
         }
 
         if (type === 'class_state') {
+            const prevClassName = this.config?.className;
             if (data.students) {
                 this.students = data.students;
                 this.renderGrid();
+                this.updateTotalCount();
             }
             if (data.permissions) {
                 this.permissions = data.permissions;
                 this.updateHeaderState();
             }
+            if (data.className && data.className !== prevClassName) {
+                this.config = { ...(this.config || {}), className: data.className };
+                if (Array.isArray(this.availableClasses) && !this.availableClasses.includes(data.className)) {
+                    this.availableClasses.push(data.className);
+                }
+                this.renderClassOptions(data.className);
+                this.selectedStudentIds.clear();
+                this.fetchPwdResetQueue();
+                this.showToast(`已随上课平台切换至 ${data.className}（${this.students.length}人）`);
+                this.setTicker(`🏫 已随上课平台切换班级为 ${data.className}`);
+            }
         }
 
         if (type === 'pending_outfits_count') {
-            this.updatePendingOutfitsBadge(data.count);
+            const prevCount = this.pendingOutfitsCount || 0;
+            const nextCount = Number(data?.count) || 0;
+            this.updatePendingOutfitsBadge(nextCount);
             if (data.latestName) {
                 this.setTicker(`学生提交了新装扮「${data.latestName}」，等待审核`);
+            }
+            if (nextCount > prevCount) {
+                this.notifyNewApproval({
+                    kind: 'outfit',
+                    count: nextCount,
+                    latestName: data.latestName || ''
+                });
             }
         }
 
@@ -384,6 +427,20 @@ class TeacherApp {
             const tip = data?.feedback ? `（${data.feedback}）` : '';
             this.setTicker(`🌟 表扬 ${name} 作业获评优秀！${tip}`);
             this.showToast(`🌟 作业优秀表扬：${name} ${tip}`, 'excellent');
+        }
+
+        if (type === 'pwd_reset_queue_update') {
+            const prevTotal = this.pwdResetQueue?.totalCount || 0;
+            this.applyPwdResetQueueState(data);
+            if ((data?.totalCount || 0) > prevTotal) {
+                this.setTicker(`🔑 收到学生密码重置申请（当前待审批 ${data.totalCount} 条），请点击右上角「重置审批」处理`);
+                const latestReq = Array.isArray(data.requests) ? data.requests[data.requests.length - 1] : null;
+                this.notifyNewApproval({
+                    kind: 'pwd_reset',
+                    count: data.totalCount,
+                    latestName: latestReq?.displayName || latestReq?.username || ''
+                });
+            }
         }
 
         if (type === 'pet_animation') {
@@ -437,9 +494,43 @@ class TeacherApp {
         return { bgUrl: skinCfg.sceneBg, sceneName: skinCfg.sceneName };
     }
 
+    openTeacherGuidesModal(guideKey = 'score') {
+        this.switchTeacherGuidePoster(guideKey);
+        this.openModal('modal-teacher-guides');
+    }
+
+    switchTeacherGuidePoster(guideKey = 'score') {
+        const map = {
+            score: '/shared/assets/score_rules_poster.png',
+            wardrobe: '/shared/assets/guides/guide_01_wardrobe.png',
+            sets: '/shared/assets/guides/guide_02_sets_gacha.png',
+            yard: '/shared/assets/guides/guide_03_yard_social.png'
+        };
+        const img = document.getElementById('teacher-guide-poster-img');
+        if (img) img.src = map[guideKey] || map.score;
+        document.querySelectorAll('#teacher-guides-tabs .btn-tool').forEach(btn => {
+            const active = btn.dataset.guide === guideKey;
+            btn.style.background = active ? '#2563EB' : '';
+            btn.style.color = active ? '#FFFFFF' : '';
+        });
+    }
+
     getTitleConfig(titleId) {
         if (!titleId) return null;
         return (window.TITLES_CATALOG || []).find(t => t.id === titleId) || null;
+    }
+
+    getPetRenderOptions(pet = {}, overrides = {}) {
+        return {
+            level: pet.level !== undefined && pet.level !== null ? Number(pet.level) : 1,
+            isCracked: Boolean(pet.isCracked),
+            base: pet.currentBase || 'base_none',
+            floater: pet.currentFloater || 'float_none',
+            aura: pet.currentAura || 'aura_none',
+            palette: pet.currentPalette || 'palette_original',
+            themeSkin: pet.currentThemeSkin || null,
+            ...overrides
+        };
     }
 
     renderGrid() {
@@ -475,9 +566,14 @@ class TeacherApp {
             if (pet.fullness < 25) fullnessColor = '#ef4444';
             else if (pet.fullness < 60) fullnessColor = '#f59e0b';
 
+            const activeSet = student.activeSet || (typeof window.resolveActiveOutfitSet === 'function' ? window.resolveActiveOutfitSet(pet).activeSet : null);
+            const setBadgeHtml = activeSet
+                ? `<span class="set-bonus-badge" style="background:${activeSet.bg}; color:${activeSet.color};">${activeSet.icon} ${activeSet.badgeText}</span>`
+                : '';
+
             const lv = pet.level !== undefined && pet.level !== null ? Number(pet.level) : 1;
             html += `
-                <div class="student-card frame-${frameId} ${isSelected ? 'selected' : ''} ${isFrozen ? 'frozen' : ''}"
+                <div class="student-card frame-${frameId} ${activeSet ? 'card-has-set' : ''} ${isSelected ? 'selected' : ''} ${isFrozen ? 'frozen' : ''}"
                      id="student-card-${student.id}"
                      onclick="window.teacherApp.toggleSelectStudent(${student.id}, event)"
                      ondblclick="window.teacherApp.openSingleStudentModal(${student.id}, event)">
@@ -490,12 +586,12 @@ class TeacherApp {
                     <div class="card-stage skin-${skinId}" id="pet-stage-${student.id}" style="background-image: url('${sceneInfo.bgUrl}');" title="${sceneInfo.sceneName}">
                         <div class="stage-shadow"></div>
                         <div class="pet-rig">
-                            ${window.PetRenderer.renderSvg(skinId, accessories, colorHue, 74, { level: lv, isCracked: Boolean(pet.isCracked) })}
+                            ${window.PetRenderer.renderSvg(skinId, accessories, colorHue, 74, this.getPetRenderOptions(pet, { level: lv, isCracked: Boolean(pet.isCracked) }))}
                         </div>
                     </div>
 
                     <div class="card-title-row" style="flex-direction:column; align-items:center; gap:3px;">
-                        <div style="display:flex; flex-wrap:wrap; justify-content:center; gap:3px;">${rankHtml}${titleHtml}${hwUnlockHtml}</div>
+                        <div style="display:flex; flex-wrap:wrap; justify-content:center; gap:3px;">${rankHtml}${titleHtml}${setBadgeHtml}${hwUnlockHtml}</div>
                         ${ribbonsHtml}
                     </div>
 
@@ -654,13 +750,23 @@ class TeacherApp {
 
     // ── 装扮审核 ──────────────────────────────────────────────
     updatePendingOutfitsBadge(count) {
+        const nextCount = Math.max(0, Number(count) || 0);
+        this.pendingOutfitsCount = nextCount;
+        this.updateTitleAlertState();
         const badge = document.getElementById('pending-outfits-badge');
         if (!badge) return;
-        if (count > 0) {
-            badge.textContent = count;
+        if (nextCount > 0) {
+            badge.textContent = nextCount;
             badge.style.display = 'inline-block';
         } else {
             badge.style.display = 'none';
+        }
+    }
+
+    async fetchPendingOutfitsCount() {
+        const { ok, data } = await this.apiFetch('/api/teacher/outfits/pending', { silentError: true });
+        if (ok && data?.success && Array.isArray(data.outfits)) {
+            this.updatePendingOutfitsBadge(data.outfits.length);
         }
     }
 
@@ -770,7 +876,7 @@ class TeacherApp {
                 pet.accessories || [],
                 pet.colorHue || 0,
                 size,
-                { level: pet.level || 1, isCracked: Boolean(pet.isCracked) }
+                this.getPetRenderOptions(pet, { level: pet.level || 1, isCracked: Boolean(pet.isCracked) })
             );
         }
     }
@@ -1429,7 +1535,7 @@ class TeacherApp {
                 <div class="lb-row frame-${frameId} ${topClass}">
                     <div class="lb-rank-num">${row.rank <= 3 ? ['🥇', '🥈', '🥉'][row.rank - 1] : row.rank}</div>
                     <div class="lb-avatar-mini" style="background-image: url('${scene.bgUrl}');">
-                        ${window.PetRenderer.renderSvg(pet.currentSkin, pet.accessories, pet.colorHue, 40, { level: pet.level || 1 })}
+                        ${window.PetRenderer.renderSvg(pet.currentSkin, pet.accessories, pet.colorHue, 40, this.getPetRenderOptions(pet, { level: pet.level || 1 }))}
                     </div>
                     <div class="lb-info">
                         <div class="lb-name-line">
@@ -1478,6 +1584,401 @@ class TeacherApp {
             this.loadTeacherLeaderboard('darkhorse');
         } else if (!authExpired && !networkError) {
             this.showToast(data?.message || '重置黑马榜失败，请重试', 'error');
+        }
+    }
+
+    // ── 密码重置聚合审批 ──────────────────────────────────────────
+    applyPwdResetQueueState(data) {
+        const next = {
+            requests: Array.isArray(data?.requests) ? data.requests : [],
+            trustedCount: Number(data?.trustedCount) || 0,
+            reviewCount: Number(data?.reviewCount) || 0,
+            totalCount: Number(data?.totalCount) || 0
+        };
+        this.pwdResetQueue = next;
+        this.updatePwdResetBadge();
+
+        const modal = document.getElementById('modal-pwd-reset-requests');
+        if (modal && modal.classList.contains('active')) {
+            this.renderPwdResetModal();
+        }
+    }
+
+    updatePwdResetBadge() {
+        const total = this.pwdResetQueue?.totalCount || 0;
+        const badge = document.getElementById('pwd-reset-badge');
+        const btn = document.getElementById('btn-pwd-reset-queue');
+        if (badge) {
+            badge.textContent = String(total);
+            badge.style.display = total > 0 ? 'inline-flex' : 'none';
+        }
+        if (btn) {
+            btn.classList.toggle('has-pending', total > 0);
+        }
+        this.updateTitleAlertState();
+    }
+
+    initApprovalAlerts() {
+        this.updateNotifyButtonState();
+        if (typeof window !== 'undefined' && 'Notification' in window && Notification.permission === 'default') {
+            document.addEventListener('click', () => {
+                if (this.notifyEnabled && Notification.permission === 'default') {
+                    this.requestNotificationPermission(true);
+                }
+            }, { once: true });
+        }
+    }
+
+    updateNotifyButtonState() {
+        const btn = document.getElementById('btn-notify-toggle');
+        const iconEl = document.getElementById('notify-toggle-icon');
+        const textEl = document.getElementById('notify-toggle-text');
+        if (!btn || !iconEl || !textEl) return;
+
+        const supported = typeof window !== 'undefined' && 'Notification' in window;
+        const perm = supported ? Notification.permission : 'unsupported';
+
+        btn.classList.remove('is-notify-on', 'is-notify-off');
+
+        if (!supported) {
+            iconEl.textContent = '🔕';
+            textEl.textContent = '不支持提醒';
+            btn.classList.add('is-notify-off');
+            btn.title = '当前浏览器不支持系统桌面通知，仍会保留标签页标题闪烁提醒';
+            return;
+        }
+
+        if (perm === 'denied') {
+            iconEl.textContent = '🔕';
+            textEl.textContent = '提醒被拦截';
+            btn.classList.add('is-notify-off');
+            btn.title = '浏览器已拦截通知权限，请在地址栏左侧网站设置中允许“通知”';
+            return;
+        }
+
+        if (perm === 'granted' && this.notifyEnabled) {
+            iconEl.textContent = '🔔';
+            textEl.textContent = '提醒已开';
+            btn.classList.add('is-notify-on');
+            btn.title = '桌面审批提醒已开启，点击可发送测试通知或暂停提醒';
+            return;
+        }
+
+        if (perm === 'granted' && !this.notifyEnabled) {
+            iconEl.textContent = '🔕';
+            textEl.textContent = '提醒已暂停';
+            btn.classList.add('is-notify-off');
+            btn.title = '点击重新开启桌面审批提醒';
+            return;
+        }
+
+        iconEl.textContent = '🔔';
+        textEl.textContent = '开启提醒';
+        btn.title = '点击授权浏览器系统桌面通知';
+    }
+
+    async requestNotificationPermission(silent = false) {
+        if (typeof window === 'undefined' || !('Notification' in window)) {
+            if (!silent) this.showToast('当前浏览器不支持系统桌面通知', 'error');
+            this.updateNotifyButtonState();
+            return 'unsupported';
+        }
+        try {
+            const result = await Notification.requestPermission();
+            this.updateNotifyButtonState();
+            if (result === 'granted' && !silent) {
+                this.notifyEnabled = true;
+                localStorage.setItem('xiwo_teacher_notify_enabled', 'true');
+                this.updateNotifyButtonState();
+                this.sendDesktopNotification(
+                    '西沃智慧宠物 · 提醒已开启',
+                    '有新的学生密码重置或装扮审批时，将在桌面右下角通知你。',
+                    'xiwo-pet-notify-test',
+                    () => window.focus()
+                );
+                this.showToast('浏览器桌面提醒已开启');
+            } else if (result === 'denied' && !silent) {
+                this.showToast('通知权限被拒绝，请在浏览器地址栏左侧网站设置中允许通知', 'error');
+            }
+            return result;
+        } catch (err) {
+            console.warn('[TeacherApp] 请求通知权限失败:', err);
+            return 'default';
+        }
+    }
+
+    async handleNotifyButtonClick() {
+        if (typeof window === 'undefined' || !('Notification' in window)) {
+            this.showToast('当前浏览器不支持系统桌面通知，将使用标签页标题闪烁提醒', 'error');
+            return;
+        }
+        const perm = Notification.permission;
+        if (perm === 'default') {
+            await this.requestNotificationPermission(false);
+            return;
+        }
+        if (perm === 'denied') {
+            this.showToast('浏览器已拦截通知，请点击地址栏左侧图标，将“通知”改为“允许”', 'error');
+            return;
+        }
+        // perm === 'granted'
+        this.notifyEnabled = !this.notifyEnabled;
+        localStorage.setItem('xiwo_teacher_notify_enabled', this.notifyEnabled ? 'true' : 'false');
+        this.updateNotifyButtonState();
+        if (this.notifyEnabled) {
+            this.sendDesktopNotification(
+                '西沃智慧宠物 · 提醒已开启',
+                '有新的审批申请时，将在桌面通知你。',
+                'xiwo-pet-notify-test',
+                () => window.focus()
+            );
+            this.showToast('桌面审批提醒已开启');
+        } else {
+            this.showToast('已暂停桌面弹窗提醒（标签页标题仍会闪烁）');
+        }
+    }
+
+    sendDesktopNotification(title, body, tag, onClick) {
+        if (!this.notifyEnabled) return false;
+        if (typeof window === 'undefined' || !('Notification' in window)) return false;
+        if (Notification.permission !== 'granted') return false;
+
+        try {
+            const notification = new Notification(title, {
+                body,
+                tag,
+                renotify: true,
+                requireInteraction: false
+            });
+            notification.onclick = () => {
+                try {
+                    window.focus();
+                    if (typeof onClick === 'function') onClick();
+                } finally {
+                    notification.close();
+                }
+            };
+            setTimeout(() => {
+                try { notification.close(); } catch (_) {}
+            }, 8000);
+            return true;
+        } catch (err) {
+            console.warn('[TeacherApp] 发送系统通知失败:', err);
+            return false;
+        }
+    }
+
+    notifyNewApproval({ kind, count, latestName = '' }) {
+        const isPageInBackground = document.hidden || !document.hasFocus();
+        if (isPageInBackground) {
+            if (kind === 'pwd_reset') {
+                const who = latestName ? `${latestName} 等 ` : '';
+                this.sendDesktopNotification(
+                    '电子宠物 · 新的密码重置审批',
+                    `${who}当前共有 ${count} 条密码重置申请待处理，点击前往审批。`,
+                    'xiwo-pet-pwd-reset',
+                    () => this.openPwdResetModal()
+                );
+            } else if (kind === 'outfit') {
+                const detail = latestName
+                    ? `学生提交了新装扮「${latestName}」，当前共 ${count} 个待审核。`
+                    : `当前有 ${count} 个学生装扮待审核，点击前往处理。`;
+                this.sendDesktopNotification(
+                    '电子宠物 · 新的装扮审核',
+                    detail,
+                    'xiwo-pet-outfit-review',
+                    () => this.openOutfitReviewModal()
+                );
+            }
+        }
+        this.updateTitleAlertState();
+    }
+
+    stopTitleFlashing() {
+        if (this.titleFlashTimer) {
+            clearInterval(this.titleFlashTimer);
+            this.titleFlashTimer = null;
+        }
+        this.titleFlashFlag = false;
+    }
+
+    updateTitleAlertState() {
+        const pwdCount = this.pwdResetQueue?.totalCount || 0;
+        const outfitCount = this.pendingOutfitsCount || 0;
+        const totalPending = pwdCount + outfitCount;
+
+        if (totalPending <= 0) {
+            this.stopTitleFlashing();
+            document.title = this.basePageTitle;
+            return;
+        }
+
+        const isBackground = document.hidden || !document.hasFocus();
+        if (!isBackground) {
+            this.stopTitleFlashing();
+            document.title = `(${totalPending}条待审批) ${this.basePageTitle}`;
+            return;
+        }
+
+        if (!this.titleFlashTimer) {
+            const applyFlash = () => {
+                const latestTotal = (this.pwdResetQueue?.totalCount || 0) + (this.pendingOutfitsCount || 0);
+                if (latestTotal <= 0) {
+                    this.stopTitleFlashing();
+                    document.title = this.basePageTitle;
+                    return;
+                }
+                this.titleFlashFlag = !this.titleFlashFlag;
+                document.title = this.titleFlashFlag
+                    ? `🔴【待审批(${latestTotal})】${this.basePageTitle}`
+                    : `⚠️【请及时处理】${this.basePageTitle}`;
+            };
+            applyFlash();
+            this.titleFlashTimer = setInterval(applyFlash, 800);
+        }
+    }
+
+    async fetchPwdResetQueue() {
+        const { ok, data } = await this.apiFetch('/api/teacher/pwd-reset-requests', { silentError: true });
+        if (ok && data?.success) {
+            this.applyPwdResetQueueState(data);
+        }
+    }
+
+    async openPwdResetModal() {
+        await this.fetchPwdResetQueue();
+        this.renderPwdResetModal();
+        const modal = document.getElementById('modal-pwd-reset-requests');
+        if (modal) modal.classList.add('active');
+    }
+
+    renderPwdResetModal() {
+        const body = document.getElementById('pwd-reset-modal-body');
+        if (!body) return;
+        const list = this.pwdResetQueue?.requests || [];
+        if (list.length === 0) {
+            body.innerHTML = '<div style="text-align:center; color:var(--text-muted); padding:28px;">暂无待审批的密码重置申请</div>';
+            return;
+        }
+
+        const trustedList = list.filter(item => item.isTrusted);
+        const reviewList = list.filter(item => !item.isTrusted);
+
+        const renderRow = (item) => {
+            const safeName = this.escapeHtml(item.displayName || item.username || '');
+            const shortDev = item.shortDeviceId ? this.escapeHtml(item.shortDeviceId) : '无设备码';
+            const ipText = item.ip ? this.escapeHtml(item.ip) : '未知IP';
+            const timeText = item.requestedAt ? new Date(item.requestedAt).toLocaleTimeString('zh-CN', { hour12: false }) : '';
+
+            let tagClass = 'is-unbound';
+            if (item.isTrusted) tagClass = 'is-trusted';
+            else if (item.trustLevel === 'conflict') tagClass = 'is-conflict';
+            else if (item.trustLevel === 'mismatch') tagClass = 'is-mismatch';
+
+            const conflictTip = item.conflictOwner
+                ? `<div class="pwd-reset-warning">⚠️ 异常机位：该电脑平时是 ${this.escapeHtml(item.conflictOwner.displayName)} 坐</div>`
+                : '';
+
+            const approveLabel = item.isTrusted ? '批准' : '批准并更新机位';
+            return `
+                <div class="pwd-reset-item${item.trustLevel === 'conflict' ? ' is-conflict' : ''}">
+                    <div class="pwd-reset-info">
+                        <div class="pwd-reset-name">
+                            <span>${safeName}</span>
+                            <span class="pwd-reset-tag ${tagClass}">${this.escapeHtml(item.trustLabel || '')}</span>
+                        </div>
+                        <div class="pwd-reset-meta">机器码 ${shortDev} · IP ${ipText} · ${timeText}</div>
+                        ${conflictTip}
+                    </div>
+                    <div class="pwd-reset-actions">
+                        <button class="score-btn btn-plus" style="padding:6px 12px; font-size:12px;" onclick="window.teacherApp.approvePwdReset(${Number(item.studentId)})">${approveLabel}</button>
+                        <button class="score-btn btn-minus" style="padding:6px 12px; font-size:12px;" onclick="window.teacherApp.rejectPwdReset(${Number(item.studentId)})">拒绝</button>
+                    </div>
+                </div>
+            `;
+        };
+
+        const parts = [];
+        if (trustedList.length > 0) {
+            parts.push(`
+                <div class="pwd-reset-section is-trusted">
+                    <div class="pwd-reset-section-head">
+                        <span>✅ 可信申请（本人常用机位 · ${trustedList.length} 条）</span>
+                        <button class="score-btn btn-plus" style="padding:6px 12px; font-size:12px;" onclick="window.teacherApp.approveAllTrustedPwdResets()">一键批准全部可信申请</button>
+                    </div>
+                    <div class="pwd-reset-list">
+                        ${trustedList.map(renderRow).join('')}
+                    </div>
+                </div>
+            `);
+        }
+
+        if (reviewList.length > 0) {
+            parts.push(`
+                <div class="pwd-reset-section is-review">
+                    <div class="pwd-reset-section-head">
+                        <span>⚠️ 需核实申请（异常 / 换机位 / 未绑定 · ${reviewList.length} 条）</span>
+                        <button class="score-btn btn-minus" style="padding:6px 12px; font-size:12px;" onclick="window.teacherApp.rejectAllUntrustedPwdResets()">一键拒绝全部异常</button>
+                    </div>
+                    <div class="pwd-reset-list">
+                        ${reviewList.map(renderRow).join('')}
+                    </div>
+                </div>
+            `);
+        }
+
+        body.innerHTML = parts.join('');
+    }
+
+    async approvePwdReset(studentId) {
+        const { ok, authExpired, networkError, data } = await this.apiFetch('/api/teacher/pwd-reset-requests/approve', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ studentId })
+        });
+        if (ok && data?.success) {
+            this.applyPwdResetQueueState(data);
+            this.showToast(data.message || '已批准重置', 'success');
+        } else if (!authExpired && !networkError) {
+            this.showToast(data?.message || '操作失败', 'error');
+        }
+    }
+
+    async approveAllTrustedPwdResets() {
+        const { ok, authExpired, networkError, data } = await this.apiFetch('/api/teacher/pwd-reset-requests/approve-trusted', {
+            method: 'POST'
+        });
+        if (ok && data?.success) {
+            this.applyPwdResetQueueState(data);
+            this.showToast(data.message || '已一键批准可信申请', 'success');
+        } else if (!authExpired && !networkError) {
+            this.showToast(data?.message || '批量批准失败', 'error');
+        }
+    }
+
+    async rejectPwdReset(studentId) {
+        const { ok, authExpired, networkError, data } = await this.apiFetch('/api/teacher/pwd-reset-requests/reject', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ studentId })
+        });
+        if (ok && data?.success) {
+            this.applyPwdResetQueueState(data);
+            this.showToast(data.message || '已拒绝申请', 'info');
+        } else if (!authExpired && !networkError) {
+            this.showToast(data?.message || '操作失败', 'error');
+        }
+    }
+
+    async rejectAllUntrustedPwdResets() {
+        const { ok, authExpired, networkError, data } = await this.apiFetch('/api/teacher/pwd-reset-requests/reject-untrusted', {
+            method: 'POST'
+        });
+        if (ok && data?.success) {
+            this.applyPwdResetQueueState(data);
+            this.showToast(data.message || '已拒绝异常申请', 'info');
+        } else if (!authExpired && !networkError) {
+            this.showToast(data?.message || '批量拒绝失败', 'error');
         }
     }
 

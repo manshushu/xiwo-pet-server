@@ -5,8 +5,8 @@ const bcrypt = require('bcryptjs');
 // 统一数据文件存储路径（支持环境变量覆盖、开发环境与 pkg 打包后的可执行文件同级目录）
 const getDataDir = () => {
     let dir;
-    if (process.env.PET_DATA_DIR) {
-        dir = path.resolve(process.env.PET_DATA_DIR);
+    if (process.env.XIWO_DATA_DIR || process.env.PET_DATA_DIR) {
+        dir = path.resolve(process.env.XIWO_DATA_DIR || process.env.PET_DATA_DIR);
     } else if (process.pkg) {
         // pkg 打包运行模式：保存在 exe 文件同级 data 目录下
         dir = path.join(path.dirname(process.execPath), 'data');
@@ -107,12 +107,31 @@ function createDefaultPet() {
         currentBackground: null,
         currentFrame: 'default_wood',
         currentTitle: 'classroom_rookie',
+        currentBase: 'base_none',
+        currentFloater: 'float_none',
+        currentAura: 'aura_none',
+        currentPalette: 'palette_original',
+        currentThemeSkin: null,
+        yardDecor: { left: 'decor_left_plant', right: null, top: null },
         currentOutfitId: null,
         unlockedSkins: ['default_cat'],
         unlockedBackgrounds: ['sunny_courtyard'],
         unlockedFrames: ['default_wood'],
         unlockedTitles: ['classroom_rookie'],
         unlockedAccessories: [],
+        unlockedBases: ['base_none'],
+        unlockedFloaters: ['float_none', 'float_book'],
+        unlockedAuras: ['aura_none', 'aura_stars', 'aura_sakura', 'aura_notes', 'aura_fire', 'aura_snow'],
+        unlockedPalettes: ['palette_original'],
+        unlockedThemeSkins: [],
+        unlockedYardDecor: ['decor_left_plant'],
+        outfitPresets: [null, null, null],
+        gachaShards: 0,
+        gachaTickets: 0,
+        firstSetRewardClaimed: false,
+        dailyGachaDate: '',
+        dailyGachaCount: 0,
+        checkinDays: 0,
         hasChosenStarter: false,
         drawChances: 3,
         dex: [],
@@ -351,9 +370,44 @@ class DataStore {
         return studentsCache;
     }
 
+    normalizePetCosmetics(pet = {}) {
+        const legacyAura = Array.isArray(pet.accessories)
+            ? pet.accessories.find(a => typeof a === 'string' && a.startsWith('aura_'))
+            : null;
+        return {
+            ...pet,
+            currentBase: pet.currentBase || 'base_none',
+            currentFloater: pet.currentFloater || 'float_none',
+            currentAura: pet.currentAura || legacyAura || 'aura_none',
+            currentPalette: pet.currentPalette || 'palette_original',
+            currentThemeSkin: pet.currentThemeSkin || null,
+            yardDecor: (pet.yardDecor && typeof pet.yardDecor === 'object')
+                ? { left: pet.yardDecor.left || 'decor_left_plant', right: pet.yardDecor.right || null, top: pet.yardDecor.top || null }
+                : { left: 'decor_left_plant', right: null, top: null },
+            unlockedBases: Array.isArray(pet.unlockedBases) ? pet.unlockedBases : ['base_none'],
+            unlockedFloaters: Array.isArray(pet.unlockedFloaters) ? pet.unlockedFloaters : ['float_none', 'float_book'],
+            unlockedAuras: Array.isArray(pet.unlockedAuras)
+                ? pet.unlockedAuras
+                : ['aura_none', 'aura_stars', 'aura_sakura', 'aura_notes', 'aura_fire', 'aura_snow'],
+            unlockedPalettes: Array.isArray(pet.unlockedPalettes) ? pet.unlockedPalettes : ['palette_original'],
+            unlockedThemeSkins: Array.isArray(pet.unlockedThemeSkins) ? pet.unlockedThemeSkins : [],
+            unlockedYardDecor: Array.isArray(pet.unlockedYardDecor) ? pet.unlockedYardDecor : ['decor_left_plant'],
+            outfitPresets: Array.isArray(pet.outfitPresets) ? pet.outfitPresets : [null, null, null],
+            gachaShards: Number(pet.gachaShards) || 0,
+            gachaTickets: Number(pet.gachaTickets) || 0,
+            firstSetRewardClaimed: Boolean(pet.firstSetRewardClaimed),
+            dailyGachaDate: pet.dailyGachaDate || '',
+            dailyGachaCount: Number(pet.dailyGachaCount) || 0,
+            checkinDays: Number(pet.checkinDays) || (pet.lastCheckinDate ? 1 : 0)
+        };
+    }
+
     getSafeStudent(student) {
         if (!student) return null;
         const { passwordHash, ...safe } = student;
+        if (safe.pet) {
+            safe.pet = this.normalizePetCosmetics(safe.pet);
+        }
         return safe;
     }
 
@@ -429,6 +483,126 @@ class DataStore {
         student.passwordHash = bcrypt.hashSync(newPassword, 8);
         this.saveStudents();
         return true;
+    }
+
+    recordStudentSeat(studentId, { ip = '', deviceId = '', forceUpdate = false } = {}) {
+        const student = this.getStudentById(studentId);
+        if (!student) return false;
+
+        const cleanIp = String(ip || '').trim();
+        const cleanDeviceId = String(deviceId || '').trim();
+        if (!cleanIp && !cleanDeviceId) return false;
+
+        let changed = false;
+
+        if (forceUpdate) {
+            if (cleanDeviceId && student.boundDeviceId !== cleanDeviceId) {
+                student.boundDeviceId = cleanDeviceId;
+                changed = true;
+            }
+            if (cleanIp && student.boundIp !== cleanIp) {
+                student.boundIp = cleanIp;
+                changed = true;
+            }
+        } else {
+            if (!student.boundDeviceId && cleanDeviceId) {
+                student.boundDeviceId = cleanDeviceId;
+                changed = true;
+            }
+            if (!student.boundIp && cleanIp) {
+                student.boundIp = cleanIp;
+                changed = true;
+            }
+
+            // 还原卡重启会清空浏览器 localStorage/cookie 中的 deviceId：
+            // 若内网 IP 与该生已绑定 IP 一致，则自动把设备码刷新为当前新码；反之亦然
+            if (student.boundIp && cleanIp && student.boundIp === cleanIp && cleanDeviceId && student.boundDeviceId !== cleanDeviceId) {
+                student.boundDeviceId = cleanDeviceId;
+                changed = true;
+            } else if (student.boundDeviceId && cleanDeviceId && student.boundDeviceId === cleanDeviceId && cleanIp && student.boundIp !== cleanIp) {
+                student.boundIp = cleanIp;
+                changed = true;
+            }
+        }
+
+        if (changed) {
+            student.boundUpdatedAt = new Date().toISOString();
+            this.saveStudents();
+        }
+        return changed;
+    }
+
+    evaluateSeatTrust(studentId, { ip = '', deviceId = '' } = {}) {
+        const student = this.getStudentById(studentId);
+        const cleanIp = String(ip || '').trim();
+        const cleanDeviceId = String(deviceId || '').trim();
+
+        if (!student) {
+            return {
+                trustLevel: 'unbound',
+                isTrusted: false,
+                trustLabel: '未找到学生',
+                conflictOwner: null
+            };
+        }
+
+        let conflictByDevice = null;
+        let conflictByIp = null;
+        for (const other of studentsCache) {
+            if (other.id === student.id) continue;
+            if (!conflictByDevice && cleanDeviceId && other.boundDeviceId && other.boundDeviceId === cleanDeviceId) {
+                conflictByDevice = other;
+            }
+            if (!conflictByIp && cleanIp && other.boundIp && other.boundIp === cleanIp) {
+                conflictByIp = other;
+            }
+        }
+        const conflictOwnerRaw = conflictByDevice || conflictByIp;
+        const conflictOwner = conflictOwnerRaw
+            ? {
+                id: conflictOwnerRaw.id,
+                username: conflictOwnerRaw.username,
+                displayName: conflictOwnerRaw.displayName
+            }
+            : null;
+
+        const deviceMatched = Boolean(cleanDeviceId && student.boundDeviceId && student.boundDeviceId === cleanDeviceId);
+        const ipMatched = Boolean(cleanIp && student.boundIp && student.boundIp === cleanIp);
+        const ipTrusted = ipMatched && !(conflictByDevice && conflictByDevice.id !== student.id);
+
+        if (deviceMatched || ipTrusted) {
+            return {
+                trustLevel: 'trusted',
+                isTrusted: true,
+                trustLabel: '本人常用机位',
+                conflictOwner: null
+            };
+        }
+
+        if (conflictOwner) {
+            return {
+                trustLevel: 'conflict',
+                isTrusted: false,
+                trustLabel: '异常机位',
+                conflictOwner
+            };
+        }
+
+        if (student.boundIp || student.boundDeviceId) {
+            return {
+                trustLevel: 'mismatch',
+                isTrusted: false,
+                trustLabel: '换机位',
+                conflictOwner: null
+            };
+        }
+
+        return {
+            trustLevel: 'unbound',
+            isTrusted: false,
+            trustLabel: '未绑定常用机位',
+            conflictOwner: null
+        };
     }
 
     saveStudents() {

@@ -5,8 +5,23 @@ const broadcaster = require('../ws/broadcaster');
 const { studentActionCooldownMiddleware } = require('../services/action-limiter');
 const { getClientIp, getClientDeviceId, isDefaultStudentPassword } = require('../services/security-helper');
 const { recordPeriodGrowth, addPetExpWithEvolution, broadcastPetLevelUpIfNeeded } = require('../services/score-helper');
-const { getCurrentPeriodKey, computeStudentMetrics, computeClassHonorBadges, buildLeaderboard } = require('../services/ranking-helper');
-const { SKINS_CATALOG, ACCESSORIES_CATALOG, FOODS_CATALOG, BACKGROUNDS_CATALOG, FRAMES_CATALOG, TITLES_CATALOG } = require('../public/shared/js/skins-catalog');
+const { getCurrentPeriodKey, computeStudentMetrics, computeClassHonorBadges, buildLeaderboard, evaluateMilestoneUnlocks } = require('../services/ranking-helper');
+const {
+    SKINS_CATALOG,
+    ACCESSORIES_CATALOG,
+    FOODS_CATALOG,
+    BACKGROUNDS_CATALOG,
+    FRAMES_CATALOG,
+    TITLES_CATALOG,
+    BASES_CATALOG,
+    FLOATERS_CATALOG,
+    AURAS_CATALOG,
+    PALETTES_CATALOG,
+    THEME_SKINS_CATALOG,
+    YARD_DECOR_CATALOG,
+    GACHA_CONFIG,
+    resolveActiveOutfitSet
+} = require('../public/shared/js/skins-catalog');
 
 const DAILY_HIGHFIVE_EXP_LIMIT = 5;
 const DAILY_TREAT_LIMIT = 5;
@@ -44,6 +59,56 @@ const OFFICIAL_FRAMES = Object.fromEntries(
 const OFFICIAL_TITLES = Object.fromEntries(
     TITLES_CATALOG.map(t => [t.id, { name: t.name, price: Number(t.price) || 0, reqLevel: t.reqLevel || 1 }])
 );
+
+const WARDROBE_CATEGORIES = {
+    base: { catalog: BASES_CATALOG, unlockedField: 'unlockedBases', currentField: 'currentBase', defaults: ['base_none'], label: '展台底座', logType: 'wardrobe_buy' },
+    floater: { catalog: FLOATERS_CATALOG, unlockedField: 'unlockedFloaters', currentField: 'currentFloater', defaults: ['float_none', 'float_book'], label: '悬浮随从', logType: 'wardrobe_buy' },
+    aura: { catalog: AURAS_CATALOG, unlockedField: 'unlockedAuras', currentField: 'currentAura', defaults: ['aura_none', 'aura_stars', 'aura_sakura', 'aura_notes', 'aura_fire', 'aura_snow'], label: '伴生光效', logType: 'wardrobe_buy' },
+    palette: { catalog: PALETTES_CATALOG, unlockedField: 'unlockedPalettes', currentField: 'currentPalette', defaults: ['palette_original'], label: '异色涂装', logType: 'wardrobe_buy' },
+    themeSkin: { catalog: THEME_SKINS_CATALOG, unlockedField: 'unlockedThemeSkins', currentField: 'currentThemeSkin', defaults: [], label: '主题手办皮肤', logType: 'wardrobe_buy' },
+    yardDecor: { catalog: YARD_DECOR_CATALOG, unlockedField: 'unlockedYardDecor', currentField: null, defaults: ['decor_left_plant'], label: '庭院摆件', logType: 'wardrobe_buy' },
+    bg: { catalog: BACKGROUNDS_CATALOG, unlockedField: 'unlockedBackgrounds', currentField: 'currentBackground', defaults: ['sunny_courtyard'], label: '庭院背景', logType: 'bg_buy' },
+    frame: { catalog: FRAMES_CATALOG, unlockedField: 'unlockedFrames', currentField: 'currentFrame', defaults: ['default_wood'], label: '名片边框', logType: 'frame_buy' },
+    title: { catalog: TITLES_CATALOG, unlockedField: 'unlockedTitles', currentField: 'currentTitle', defaults: ['classroom_rookie'], label: '荣誉称号', logType: 'title_buy' }
+};
+
+function syncStudentMilestones(studentId, periodKey) {
+    const raw = dataStore.getStudentById(studentId);
+    if (!raw || !raw.pet) return [];
+    let unlocked = [];
+    dataStore.updateStudent(studentId, s => {
+        unlocked = evaluateMilestoneUnlocks(s, periodKey);
+    });
+    return unlocked;
+}
+
+function tryGrantFirstSetBonus(studentId, req) {
+    const raw = dataStore.getStudentById(studentId);
+    if (!raw || !raw.pet || raw.pet.firstSetRewardClaimed) return 0;
+    const { activeSet } = resolveActiveOutfitSet(raw.pet);
+    if (!activeSet) return 0;
+
+    let granted = 0;
+    const updated = dataStore.updateStudent(studentId, s => {
+        if (!s.pet.firstSetRewardClaimed && resolveActiveOutfitSet(s.pet).activeSet) {
+            s.pet.firstSetRewardClaimed = true;
+            s.pet.coins = (Number(s.pet.coins) || 0) + 10;
+            granted = 10;
+        }
+    });
+    if (granted > 0 && updated) {
+        dataStore.addLog(
+            'first_set_bonus',
+            `首次激活「${activeSet.name}」主题套装，获赠 +${granted} 课堂币！`,
+            updated.id,
+            updated.displayName,
+            '系统奖励',
+            { ip: getClientIp(req), deviceId: getClientDeviceId(req), setId: activeSet.id, coinsGain: granted }
+        );
+        broadcaster.broadcastScoreUpdate(updated, `首次激活${activeSet.name}套装`, granted, 0);
+    }
+    return granted;
+}
 
 // 学生鉴权中间件（增加账号冻结即时拦截与安全注入）
 function requireStudent(req, res, next) {
@@ -88,11 +153,14 @@ router.use(studentActionCooldownMiddleware(2000));
 function attachStudentHonors(safeStudent, badgeMap, periodKey) {
     if (!safeStudent) return safeStudent;
     const metrics = computeStudentMetrics(safeStudent, periodKey);
+    const setInfo = resolveActiveOutfitSet(safeStudent.pet || {});
     return {
         ...safeStudent,
         rankInfo: metrics.rank,
         nextRankInfo: metrics.nextRank,
         honorScore: metrics.honorScore,
+        activeSet: setInfo.activeSet,
+        setProgress: setInfo.counts,
         honorBadges: badgeMap ? (badgeMap.get(safeStudent.id) || []) : []
     };
 }
@@ -127,14 +195,17 @@ router.get('/me', (req, res) => {
         : (permissions.currentMode || 'class');
     const cfg = dataStore.getConfig();
     const periodKey = getCurrentPeriodKey(cfg);
+    const newlyUnlocked = syncStudentMilestones(studentId, periodKey);
+    const freshSafe = dataStore.getSafeStudentById(studentId) || safeStudent;
     const badgeMap = computeClassHonorBadges(dataStore.getAllSafeStudents(), periodKey);
-    const enriched = attachStudentHonors(safeStudent, badgeMap, periodKey);
-    enriched.checkedInToday = safeStudent.pet?.lastCheckinDate === getTodayKey();
+    const enriched = attachStudentHonors(freshSafe, badgeMap, periodKey);
+    enriched.checkedInToday = freshSafe.pet?.lastCheckinDate === getTodayKey();
     enriched.personalUnlock = personalUnlock;
 
     res.json({
         success: true,
         student: enriched,
+        newlyUnlocked,
         permissions,
         personalUnlock,
         effectiveMode,
@@ -184,6 +255,7 @@ router.post('/checkin', (req, res) => {
 
     const updated = dataStore.updateStudent(studentId, s => {
         s.pet.lastCheckinDate = today;
+        s.pet.checkinDays = (Number(s.pet.checkinDays) || 0) + 1;
         s.pet.coins = (s.pet.coins || 0) + 10;
         s.pet.isCracked = false;
         recordPeriodGrowth(s.pet, 10, periodKey);
@@ -191,6 +263,8 @@ router.post('/checkin', (req, res) => {
             evoResult = addPetExpWithEvolution(s.pet, 10);
         }
     });
+    const newlyUnlocked = syncStudentMilestones(studentId, periodKey);
+    const latestSafe = dataStore.getSafeStudentById(studentId);
 
     broadcastPetLevelUpIfNeeded(updated, evoResult);
     dataStore.addLog(
@@ -204,13 +278,14 @@ router.post('/checkin', (req, res) => {
     broadcaster.broadcastScoreUpdate(updated, '每日签到', 10, 0);
 
     const badgeMap = computeClassHonorBadges(dataStore.getAllSafeStudents(), periodKey);
-    const enriched = attachStudentHonors(dataStore.getSafeStudentById(studentId), badgeMap, periodKey);
+    const enriched = attachStudentHonors(latestSafe, badgeMap, periodKey);
     enriched.checkedInToday = true;
 
     res.json({
         success: true,
         message: '📅 签到成功！获得 +10 课堂币、+10 成长值！',
         leveledUp: Boolean(evoResult?.leveledUp),
+        newlyUnlocked,
         student: enriched
     });
 });
@@ -370,7 +445,8 @@ router.post('/visit-interact', (req, res) => {
 
     const visitor = dataStore.getStudentById(studentId);
     const targetId = Number(req.body?.targetStudentId);
-    const actionType = req.body?.actionType === 'treat' ? 'treat' : 'highfive';
+    const rawAction = req.body?.actionType;
+    const actionType = rawAction === 'treat' ? 'treat' : (rawAction === 'praise_style' ? 'praise_style' : 'highfive');
 
     if (!visitor) return res.status(404).json({ success: false, message: '未找到本人信息' });
     if (!targetId || targetId === visitor.id) {
@@ -476,6 +552,73 @@ router.post('/visit-interact', (req, res) => {
             expGained: true,
             leveledUp: Boolean(visitorEvo?.leveledUp),
             message: `已向 ${host.displayName} 的宠物投喂爱心零食！对方饱腹度+10%`,
+            student: dataStore.getSafeStudentById(visitor.id),
+            targetStudent: dataStore.getSafeStudentById(host.id)
+        });
+    } else if (actionType === 'praise_style') {
+        const today = getTodayKey();
+        const prevDate = visitor.pet.dailyStylePraiseDate;
+        const targets = (prevDate === today && Array.isArray(visitor.pet.dailyStylePraiseTargets))
+            ? visitor.pet.dailyStylePraiseTargets
+            : [];
+        const praiseCount = prevDate === today ? (Number(visitor.pet.dailyStylePraiseCount) || 0) : 0;
+
+        if (praiseCount >= 5) {
+            return res.status(400).json({ success: false, message: '每天最多可夸夸 5 位同学的穿搭哦，明天再来吧！' });
+        }
+        if (targets.includes(host.id)) {
+            return res.status(400).json({ success: false, message: `今天已经夸赞过 ${host.displayName} 的穿搭啦！` });
+        }
+
+        const periodKey = getCurrentPeriodKey(dataStore.getConfig());
+        dataStore.updateStudent(visitor.id, v => {
+            if (v.pet.dailyStylePraiseDate !== today) {
+                v.pet.dailyStylePraiseDate = today;
+                v.pet.dailyStylePraiseTargets = [];
+                v.pet.dailyStylePraiseCount = 0;
+            }
+            if (!Array.isArray(v.pet.dailyStylePraiseTargets)) v.pet.dailyStylePraiseTargets = [];
+            v.pet.dailyStylePraiseTargets.push(host.id);
+            v.pet.dailyStylePraiseCount = (Number(v.pet.dailyStylePraiseCount) || 0) + 1;
+        });
+
+        dataStore.updateStudent(host.id, h => {
+            h.pet.coins = (Number(h.pet.coins) || 0) + 2;
+            h.pet.popularity = (Number(h.pet.popularity) || 0) + 1;
+            recordPeriodGrowth(h.pet, 2, periodKey);
+        });
+
+        broadcaster.broadcastScoreUpdate(host, `${visitor.displayName}夸夸穿搭`, 2, 0);
+        dataStore.addLog(
+            'visit_praise_style',
+            `夸赞了 ${host.displayName} 的宠物穿搭，对方获得 +2 课堂币与 +1 人气值`,
+            visitor.id,
+            visitor.displayName,
+            visitor.displayName,
+            {
+                ip: getClientIp(req),
+                deviceId: getClientDeviceId(req),
+                targetStudentId: host.id,
+                targetStudentName: host.displayName,
+                targetCoinsGain: 2,
+                targetPopularityGain: 1
+            }
+        );
+        broadcaster.broadcastAll('praise_bullet', {
+            fromName: visitor.displayName,
+            toName: host.displayName,
+            emoji: '✨ 穿搭超赞'
+        });
+        broadcaster.sendToStudent(host.id, 'received_praise', {
+            fromName: visitor.displayName,
+            outfitName: '今日时尚穿搭',
+            rewardCoins: 2,
+            customText: `✨ ${visitor.displayName} 夸赞了你的宠物穿搭！获得 +2 课堂币、+1 人气值！`
+        });
+
+        return res.json({
+            success: true,
+            message: `✨ 已夸赞 ${host.displayName} 的穿搭！对方获得 +2 课堂币、+1 人气值`,
             student: dataStore.getSafeStudentById(visitor.id),
             targetStudent: dataStore.getSafeStudentById(host.id)
         });
@@ -1186,6 +1329,395 @@ router.post('/accessories/equip', (req, res) => {
 router.get('/logs', (req, res) => {
     const studentId = req.session.studentId;
     res.json({ success: true, logs: dataStore.getLogs(50, studentId) });
+});
+
+// ── 统一装扮中心：购买 / 一键穿戴 / 方案槽 / 潮玩盲盒机 ─────────────
+router.post('/wardrobe/buy', (req, res) => {
+    const studentId = req.session.studentId;
+    const permissions = dataStore.getPermissions();
+    if (!hasFreeActivityAccess(studentId, permissions)) {
+        return res.status(403).json({ success: false, message: '当前课堂模式下禁止购买装扮' });
+    }
+
+    const { category, itemId } = req.body || {};
+    const catCfg = WARDROBE_CATEGORIES[category];
+    if (!catCfg) {
+        return res.status(400).json({ success: false, message: '无效的装扮分类' });
+    }
+    const item = catCfg.catalog.find(x => x.id === itemId);
+    if (!item) {
+        return res.status(400).json({ success: false, message: `未找到该${catCfg.label}` });
+    }
+    if (item.unlockType === 'milestone') {
+        return res.status(400).json({ success: false, message: `该${catCfg.label}为里程碑限定，达成「${item.milestoneDesc}」即可免费解锁！` });
+    }
+
+    const student = dataStore.getStudentById(studentId);
+    if (!student) return res.status(404).json({ success: false, message: '学生未找到' });
+
+    const unlocked = Array.isArray(student.pet[catCfg.unlockedField]) ? student.pet[catCfg.unlockedField] : [...catCfg.defaults];
+    if (item.price === 0 || unlocked.includes(itemId)) {
+        return res.status(400).json({ success: false, message: `已拥有该${catCfg.label}，无需重复购买` });
+    }
+
+    const reqLv = Number(item.reqLevel) || 1;
+    if (reqLv > 1 && (Number(student.pet.level) || 0) < reqLv) {
+        return res.status(400).json({ success: false, message: `该${catCfg.label}需宠物达到 Lv.${reqLv} 才能解锁！` });
+    }
+    if (category === 'themeSkin' && item.forSpecies && student.pet.currentSkin !== item.forSpecies) {
+        return res.status(400).json({ success: false, message: '该手办皮肤仅限对应御三家物种穿戴，请先切换对应物种！' });
+    }
+    if ((Number(student.pet.coins) || 0) < item.price) {
+        return res.status(400).json({ success: false, message: `课堂币不足，购买「${item.name}」需要 ${item.price} 课堂币` });
+    }
+
+    dataStore.updateStudent(studentId, s => {
+        s.pet.coins -= item.price;
+        if (!Array.isArray(s.pet[catCfg.unlockedField])) s.pet[catCfg.unlockedField] = [...catCfg.defaults];
+        if (!s.pet[catCfg.unlockedField].includes(itemId)) s.pet[catCfg.unlockedField].push(itemId);
+        if (category === 'yardDecor') {
+            if (!s.pet.yardDecor || typeof s.pet.yardDecor !== 'object') {
+                s.pet.yardDecor = { left: 'decor_left_plant', right: null, top: null };
+            }
+            s.pet.yardDecor[item.slot] = itemId;
+        } else if (catCfg.currentField) {
+            s.pet[catCfg.currentField] = itemId;
+        }
+    });
+
+    dataStore.addLog(
+        catCfg.logType,
+        `购买并装扮了${catCfg.label}「${item.name}」，消耗 ${item.price} 课堂币`,
+        student.id,
+        student.displayName,
+        student.displayName,
+        { ip: getClientIp(req), deviceId: getClientDeviceId(req), coinsSpent: item.price, itemType: category, itemId, itemName: item.name }
+    );
+    broadcaster.broadcastScoreUpdate(student, `兑换${catCfg.label}`, -item.price, 0);
+
+    const firstSetBonusCoins = tryGrantFirstSetBonus(studentId, req);
+    const periodKey = getCurrentPeriodKey(dataStore.getConfig());
+    const badgeMap = computeClassHonorBadges(dataStore.getAllSafeStudents(), periodKey);
+    res.json({ success: true, firstSetBonusCoins, student: attachStudentHonors(dataStore.getSafeStudentById(studentId), badgeMap, periodKey) });
+});
+
+router.post('/wardrobe/equip', (req, res) => {
+    const studentId = req.session.studentId;
+    const permissions = dataStore.getPermissions();
+    if (!hasFreeActivityAccess(studentId, permissions)) {
+        return res.status(403).json({ success: false, message: '当前课堂模式下禁止更换装扮' });
+    }
+
+    const student = dataStore.getStudentById(studentId);
+    if (!student) return res.status(404).json({ success: false, message: '学生未找到' });
+
+    const payload = req.body || {};
+    const normPet = dataStore.normalizePetCosmetics(student.pet);
+
+    const checkOwned = (category, itemId) => {
+        if (!itemId || itemId === 'none' || itemId === 'auto') return { ok: true, id: null };
+        const catCfg = WARDROBE_CATEGORIES[category];
+        const item = catCfg.catalog.find(x => x.id === itemId);
+        if (!item) return { ok: false, message: `无效的${catCfg.label}: ${itemId}` };
+        const unlocked = Array.isArray(normPet[catCfg.unlockedField]) ? normPet[catCfg.unlockedField] : catCfg.defaults;
+        if ((item.price > 0 || item.unlockType === 'milestone') && !unlocked.includes(itemId)) {
+            return { ok: false, message: `${catCfg.label}「${item.name}」尚未解锁` };
+        }
+        return { ok: true, id: itemId, item };
+    };
+
+    const checks = [
+        ['base', payload.currentBase],
+        ['floater', payload.currentFloater],
+        ['aura', payload.currentAura],
+        ['palette', payload.currentPalette],
+        ['themeSkin', payload.currentThemeSkin],
+        ['bg', payload.currentBackground],
+        ['frame', payload.currentFrame],
+        ['title', payload.currentTitle]
+    ];
+    for (const [cat, val] of checks) {
+        if (val !== undefined) {
+            const r = checkOwned(cat, val);
+            if (!r.ok) return res.status(403).json({ success: false, message: r.message });
+        }
+    }
+
+    if (payload.yardDecor && typeof payload.yardDecor === 'object') {
+        for (const slot of ['left', 'right', 'top']) {
+            const did = payload.yardDecor[slot];
+            if (did) {
+                const r = checkOwned('yardDecor', did);
+                if (!r.ok) return res.status(403).json({ success: false, message: r.message });
+                if (r.item.slot !== slot) return res.status(400).json({ success: false, message: '庭院摆件槽位不匹配' });
+            }
+        }
+    }
+
+    if (Array.isArray(payload.accessories)) {
+        const unlockedAccs = Array.isArray(student.pet.unlockedAccessories) ? student.pet.unlockedAccessories : [];
+        for (const accId of payload.accessories) {
+            if (typeof accId !== 'string' || accId.startsWith('face_')) continue;
+            const cfg = OFFICIAL_ACCESSORIES[accId];
+            if (!cfg) return res.status(400).json({ success: false, message: `无效的配饰ID: ${accId}` });
+            if (cfg.price > 0 && !unlockedAccs.includes(accId)) {
+                return res.status(403).json({ success: false, message: `配饰「${cfg.name}」尚未购买解锁` });
+            }
+        }
+    }
+
+    dataStore.updateStudent(studentId, s => {
+        if (payload.currentBase !== undefined) s.pet.currentBase = payload.currentBase || 'base_none';
+        if (payload.currentFloater !== undefined) s.pet.currentFloater = payload.currentFloater || 'float_none';
+        if (payload.currentAura !== undefined) s.pet.currentAura = payload.currentAura || 'aura_none';
+        if (payload.currentPalette !== undefined) s.pet.currentPalette = payload.currentPalette || 'palette_original';
+        if (payload.currentThemeSkin !== undefined) s.pet.currentThemeSkin = payload.currentThemeSkin || null;
+        if (payload.currentBackground !== undefined) {
+            s.pet.currentBackground = (payload.currentBackground === 'auto' || !payload.currentBackground) ? null : payload.currentBackground;
+        }
+        if (payload.currentFrame !== undefined) s.pet.currentFrame = payload.currentFrame || 'default_wood';
+        if (payload.currentTitle !== undefined) s.pet.currentTitle = (payload.currentTitle === 'none' || !payload.currentTitle) ? null : payload.currentTitle;
+        if (payload.yardDecor && typeof payload.yardDecor === 'object') {
+            s.pet.yardDecor = {
+                left: payload.yardDecor.left || null,
+                right: payload.yardDecor.right || null,
+                top: payload.yardDecor.top || null
+            };
+        }
+        if (Array.isArray(payload.accessories)) {
+            s.pet.accessories = payload.accessories.filter(a => typeof a === 'string').slice(0, 15);
+        }
+        if (typeof payload.colorHue === 'number' && !isNaN(payload.colorHue)) {
+            s.pet.colorHue = Math.max(0, Math.min(360, payload.colorHue));
+        }
+    });
+
+    broadcaster.broadcastClassState();
+    const firstSetBonusCoins = tryGrantFirstSetBonus(studentId, req);
+    const periodKey = getCurrentPeriodKey(dataStore.getConfig());
+    const badgeMap = computeClassHonorBadges(dataStore.getAllSafeStudents(), periodKey);
+    res.json({ success: true, firstSetBonusCoins, student: attachStudentHonors(dataStore.getSafeStudentById(studentId), badgeMap, periodKey) });
+});
+
+router.post('/wardrobe/preset', (req, res) => {
+    const studentId = req.session.studentId;
+    const permissions = dataStore.getPermissions();
+    if (!hasFreeActivityAccess(studentId, permissions)) {
+        return res.status(403).json({ success: false, message: '当前课堂模式下禁止操作穿搭方案' });
+    }
+    const slotIndex = Number(req.body?.slotIndex);
+    const action = req.body?.action;
+    if (!Number.isInteger(slotIndex) || slotIndex < 0 || slotIndex > 2) {
+        return res.status(400).json({ success: false, message: '方案槽位必须为 0~2' });
+    }
+
+    const student = dataStore.getStudentById(studentId);
+    if (!student) return res.status(404).json({ success: false, message: '学生未找到' });
+    const normPet = dataStore.normalizePetCosmetics(student.pet);
+
+    if (action === 'delete') {
+        dataStore.updateStudent(studentId, s => {
+            if (!Array.isArray(s.pet.outfitPresets)) s.pet.outfitPresets = [null, null, null];
+            s.pet.outfitPresets[slotIndex] = null;
+        });
+        return res.json({ success: true, student: dataStore.getSafeStudentById(studentId) });
+    }
+
+    if (action === 'apply') {
+        const preset = normPet.outfitPresets[slotIndex];
+        if (!preset) return res.status(404).json({ success: false, message: '该方案槽暂无保存的穿搭' });
+        dataStore.updateStudent(studentId, s => {
+            s.pet.currentBase = preset.currentBase || 'base_none';
+            s.pet.currentFloater = preset.currentFloater || 'float_none';
+            s.pet.currentAura = preset.currentAura || 'aura_none';
+            s.pet.currentPalette = preset.currentPalette || 'palette_original';
+            s.pet.currentThemeSkin = preset.currentThemeSkin || null;
+            s.pet.currentBackground = preset.currentBackground || null;
+            s.pet.currentFrame = preset.currentFrame || 'default_wood';
+            s.pet.currentTitle = preset.currentTitle || null;
+            s.pet.yardDecor = preset.yardDecor || { left: 'decor_left_plant', right: null, top: null };
+        });
+        const firstSetBonusCoins = tryGrantFirstSetBonus(studentId, req);
+        broadcaster.broadcastClassState();
+        const periodKey = getCurrentPeriodKey(dataStore.getConfig());
+        const badgeMap = computeClassHonorBadges(dataStore.getAllSafeStudents(), periodKey);
+        return res.json({ success: true, firstSetBonusCoins, student: attachStudentHonors(dataStore.getSafeStudentById(studentId), badgeMap, periodKey) });
+    }
+
+    if (action === 'save') {
+        const snapshot = req.body?.snapshot && typeof req.body.snapshot === 'object' ? req.body.snapshot : normPet;
+        const setInfo = resolveActiveOutfitSet(snapshot);
+        const safeName = setInfo.activeSet ? `${setInfo.activeSet.name}风` : `方案 ${slotIndex + 1}`;
+        dataStore.updateStudent(studentId, s => {
+            if (!Array.isArray(s.pet.outfitPresets)) s.pet.outfitPresets = [null, null, null];
+            s.pet.outfitPresets[slotIndex] = {
+                name: safeName,
+                currentBase: snapshot.currentBase || 'base_none',
+                currentFloater: snapshot.currentFloater || 'float_none',
+                currentAura: snapshot.currentAura || 'aura_none',
+                currentPalette: snapshot.currentPalette || 'palette_original',
+                currentThemeSkin: snapshot.currentThemeSkin || null,
+                currentBackground: snapshot.currentBackground || null,
+                currentFrame: snapshot.currentFrame || 'default_wood',
+                currentTitle: snapshot.currentTitle || null,
+                yardDecor: snapshot.yardDecor || { left: 'decor_left_plant', right: null, top: null },
+                savedAt: new Date().toISOString()
+            };
+        });
+        return res.json({ success: true, student: dataStore.getSafeStudentById(studentId) });
+    }
+
+    return res.status(400).json({ success: false, message: '无效的方案操作' });
+});
+
+router.post('/gacha/draw', (req, res) => {
+    const studentId = req.session.studentId;
+    const permissions = dataStore.getPermissions();
+    if (!hasFreeActivityAccess(studentId, permissions)) {
+        return res.status(403).json({ success: false, message: '当前课堂模式下禁止开启潮玩盲盒机' });
+    }
+
+    const student = dataStore.getStudentById(studentId);
+    if (!student) return res.status(404).json({ success: false, message: '学生未找到' });
+    const normPet = dataStore.normalizePetCosmetics(student.pet);
+
+    const today = getTodayKey();
+    const tickets = Number(normPet.gachaTickets) || 0;
+    const useTicket = tickets > 0;
+    const todayCount = normPet.dailyGachaDate === today ? (Number(normPet.dailyGachaCount) || 0) : 0;
+    if (!useTicket) {
+        if (todayCount >= GACHA_CONFIG.dailyLimit) {
+            return res.status(400).json({ success: false, message: `付费盲盒每天最多抽 ${GACHA_CONFIG.dailyLimit} 次哦（升级送的免费盲盒券不限次数）！` });
+        }
+        if ((Number(student.pet.coins) || 0) < GACHA_CONFIG.cost) {
+            return res.status(400).json({ success: false, message: `开启盲盒需要 ${GACHA_CONFIG.cost} 课堂币，当前余额不足` });
+        }
+    }
+
+    const normalPool = [];
+    for (const catKey of ['base', 'floater', 'aura', 'palette', 'yardDecor']) {
+        const cfg = WARDROBE_CATEGORIES[catKey];
+        for (const item of cfg.catalog) {
+            if (item.price > 0 && item.unlockType !== 'milestone') {
+                normalPool.push({ category: catKey, item, unlockedField: cfg.unlockedField, defaults: cfg.defaults });
+            }
+        }
+    }
+
+    const skinPool = THEME_SKINS_CATALOG.map(item => ({
+        category: 'themeSkin',
+        item,
+        unlockedField: 'unlockedThemeSkins',
+        defaults: []
+    }));
+    const preferredSkins = skinPool.filter(x => x.item.forSpecies === student.pet.currentSkin);
+    const hitSkin = Math.random() < 0.08 && skinPool.length > 0;
+    const chosenPool = hitSkin ? (preferredSkins.length > 0 ? preferredSkins : skinPool) : normalPool;
+    const picked = chosenPool[Math.floor(Math.random() * chosenPool.length)];
+
+    const ownedList = Array.isArray(normPet[picked.unlockedField]) ? normPet[picked.unlockedField] : picked.defaults;
+    const isDuplicate = ownedList.includes(picked.item.id);
+
+    dataStore.updateStudent(studentId, s => {
+        if (useTicket) {
+            s.pet.gachaTickets = Math.max(0, (Number(s.pet.gachaTickets) || 0) - 1);
+        } else {
+            s.pet.coins -= GACHA_CONFIG.cost;
+            if (s.pet.dailyGachaDate !== today) {
+                s.pet.dailyGachaDate = today;
+                s.pet.dailyGachaCount = 0;
+            }
+            s.pet.dailyGachaCount = (Number(s.pet.dailyGachaCount) || 0) + 1;
+        }
+        if (!Array.isArray(s.pet[picked.unlockedField])) s.pet[picked.unlockedField] = [...picked.defaults];
+        if (isDuplicate) {
+            s.pet.coins += GACHA_CONFIG.duplicateRefundCoins;
+            s.pet.gachaShards = (Number(s.pet.gachaShards) || 0) + GACHA_CONFIG.duplicateShards;
+        } else {
+            s.pet[picked.unlockedField].push(picked.item.id);
+        }
+    });
+
+    const costLabel = useTicket ? '使用1张免费盲盒券' : `花费${GACHA_CONFIG.cost}币`;
+    dataStore.addLog(
+        'gacha_draw',
+        isDuplicate
+            ? `${costLabel}开启潮玩盲盒抽到重复「${picked.item.name}」，返还 ${GACHA_CONFIG.duplicateRefundCoins} 币 + ${GACHA_CONFIG.duplicateShards} 幸运碎片`
+            : `${costLabel}开启潮玩盲盒惊喜解锁「${picked.item.name}」！`,
+        student.id,
+        student.displayName,
+        student.displayName,
+        { ip: getClientIp(req), deviceId: getClientDeviceId(req), category: picked.category, itemId: picked.item.id, isDuplicate, usedTicket: useTicket }
+    );
+    const netCoinsDelta = (useTicket ? 0 : -GACHA_CONFIG.cost) + (isDuplicate ? GACHA_CONFIG.duplicateRefundCoins : 0);
+    if (netCoinsDelta !== 0) {
+        broadcaster.broadcastScoreUpdate(student, '潮玩盲盒', netCoinsDelta, 0);
+    }
+
+    const periodKey = getCurrentPeriodKey(dataStore.getConfig());
+    const badgeMap = computeClassHonorBadges(dataStore.getAllSafeStudents(), periodKey);
+    res.json({
+        success: true,
+        usedTicket: useTicket,
+        isDuplicate,
+        reward: { category: picked.category, id: picked.item.id, name: picked.item.name, icon: picked.item.icon || '🎁' },
+        refundCoins: isDuplicate ? GACHA_CONFIG.duplicateRefundCoins : 0,
+        shardsGained: isDuplicate ? GACHA_CONFIG.duplicateShards : 0,
+        student: attachStudentHonors(dataStore.getSafeStudentById(studentId), badgeMap, periodKey)
+    });
+});
+
+router.post('/gacha/exchange', (req, res) => {
+    const studentId = req.session.studentId;
+    const permissions = dataStore.getPermissions();
+    if (!hasFreeActivityAccess(studentId, permissions)) {
+        return res.status(403).json({ success: false, message: '当前课堂模式下禁止兑换盲盒碎片' });
+    }
+
+    const { category, itemId } = req.body || {};
+    const catCfg = WARDROBE_CATEGORIES[category];
+    if (!catCfg || !['base', 'floater', 'aura', 'palette', 'yardDecor', 'themeSkin'].includes(category)) {
+        return res.status(400).json({ success: false, message: '该分类不支持碎片兑换' });
+    }
+    const item = catCfg.catalog.find(x => x.id === itemId);
+    if (!item || item.unlockType === 'milestone' || item.price === 0) {
+        return res.status(400).json({ success: false, message: '该物品不可通过碎片兑换' });
+    }
+    if (category !== 'themeSkin' && item.price > GACHA_CONFIG.normalMaxPrice) {
+        return res.status(400).json({ success: false, message: `常规装扮碎片兑换仅限 ${GACHA_CONFIG.normalMaxPrice} 币以内款` });
+    }
+
+    const needShards = category === 'themeSkin' ? GACHA_CONFIG.themeSkinExchangeShards : GACHA_CONFIG.normalExchangeShards;
+    const student = dataStore.getStudentById(studentId);
+    if (!student) return res.status(404).json({ success: false, message: '学生未找到' });
+    const normPet = dataStore.normalizePetCosmetics(student.pet);
+    if (normPet.gachaShards < needShards) {
+        return res.status(400).json({ success: false, message: `幸运碎片不足，需要 ${needShards} 个碎片（当前 ${normPet.gachaShards} 个）` });
+    }
+    const unlocked = Array.isArray(normPet[catCfg.unlockedField]) ? normPet[catCfg.unlockedField] : catCfg.defaults;
+    if (unlocked.includes(itemId)) {
+        return res.status(400).json({ success: false, message: '已拥有该装扮，无需重复兑换' });
+    }
+
+    dataStore.updateStudent(studentId, s => {
+        s.pet.gachaShards = (Number(s.pet.gachaShards) || 0) - needShards;
+        if (!Array.isArray(s.pet[catCfg.unlockedField])) s.pet[catCfg.unlockedField] = [...catCfg.defaults];
+        s.pet[catCfg.unlockedField].push(itemId);
+    });
+
+    dataStore.addLog(
+        'gacha_exchange',
+        `消耗 ${needShards} 幸运碎片兑换了「${item.name}」`,
+        student.id,
+        student.displayName,
+        student.displayName,
+        { ip: getClientIp(req), deviceId: getClientDeviceId(req), category, itemId, shardsSpent: needShards }
+    );
+
+    const firstSetBonusCoins = tryGrantFirstSetBonus(studentId, req);
+    const periodKey = getCurrentPeriodKey(dataStore.getConfig());
+    const badgeMap = computeClassHonorBadges(dataStore.getAllSafeStudents(), periodKey);
+    res.json({ success: true, firstSetBonusCoins, student: attachStudentHonors(dataStore.getSafeStudentById(studentId), badgeMap, periodKey) });
 });
 
 module.exports = router;

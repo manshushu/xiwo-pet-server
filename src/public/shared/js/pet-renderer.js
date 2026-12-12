@@ -14,9 +14,13 @@ const PetRenderer = {
         const uid = ++this.uidCounter;
         const accList = Array.isArray(accessories) ? accessories : [];
         const accSet = new Set(accList);
+        if (options && options.aura && options.aura !== 'aura_none') {
+            accSet.add(options.aura);
+        }
         const rawLv = options && options.level !== undefined && options.level !== null ? Number(options.level) : 1;
         const level = isNaN(rawLv) ? 1 : rawLv;
-        const hueStyle = colorHue ? `filter: hue-rotate(${colorHue}deg);` : '';
+        const filterStr = this.resolvePaletteFilter(options && options.palette, colorHue);
+        const hueStyle = filterStr ? `filter: ${filterStr};` : '';
 
         // 1. 解析物种配色与特征方案
         const species = this.getSpeciesTheme(skinId);
@@ -26,9 +30,9 @@ const PetRenderer = {
             return this.renderEggSvg(species, size, Boolean(options && options.isCracked), uid);
         }
 
-        // 三大御三家启用 3D 潮玩手办分层渲染管线（纯进化阶段，不再叠加冲突配饰）
+        // 三大御三家启用 3D 潮玩手办分层渲染管线（支持底座、光效、肩侧随从、异色与限定整套皮肤，零头颈穿模）
         if (this.isStarterSpecies(skinId) && (!options || !options.forceVector)) {
-            return this.renderStarter3DRig(skinId, stage, [], colorHue, level, uid);
+            return this.renderStarter3DRig(skinId, stage, Array.from(accSet), colorHue, level, uid, options);
         }
 
         // 2. 解析五官捏脸配置（支持装扮工坊自由定制）
@@ -40,8 +44,10 @@ const PetRenderer = {
         const evolutionBack = this.renderEvolutionBack(level, species, uid);
         const evolutionFront = this.renderEvolutionFront(level, species, uid);
 
-        // 4. 伴生光效与背部饰品
+        // 4. 伴生光效、展台底座、肩侧随从与背部饰品
         const auraSvg = this.renderAuraLayer(accSet, uid);
+        const baseSvg = this.renderBasePedestal(options && options.base, uid);
+        const floaterSvg = this.renderFloaterLayer(options && options.floater, uid);
         const backAccSvg = this.renderBackAccessories(accSet, uid);
 
         // 5. 物种专属尾部、耳朵/角、身体纹理、四肢
@@ -121,8 +127,9 @@ const PetRenderer = {
                     </radialGradient>
                 </defs>
 
-                <!-- 0. 伴生光效与觉醒背景环 -->
+                <!-- 0. 伴生光效、展台底座与觉醒背景环 -->
                 ${auraSvg}
+                ${baseSvg}
                 ${evolutionBack}
 
                 <!-- 1. 背部饰品（翅膀/披风，不随毛色变色） -->
@@ -156,12 +163,13 @@ const PetRenderer = {
                     ${alignedEvoFront}
                 </g>
 
-                <!-- 4. 前景穿戴配饰层（颈饰、眼镜、帽子、手持道具） -->
+                <!-- 4. 前景穿戴配饰层（颈饰、眼镜、帽子、手持道具、悬浮随从） -->
                 <g class="pet-accessories-front">
                     ${neckAccSvg}
                     ${eyeAccSvg}
                     ${headAccSvg}
                     ${handAccSvg}
+                    ${floaterSvg}
                 </g>
             </svg>
         `;
@@ -1334,6 +1342,47 @@ const PetRenderer = {
                 </g>
             `;
         }
+        if (accSet.has('aura_cyber_ring')) {
+            html += `
+                <g class="acc-aura-layer">
+                    <ellipse class="aura-spin-slow" cx="70" cy="74" rx="58" ry="22" transform="rotate(-14 70 74)" fill="none" stroke="#22D3EE" stroke-width="2.2" stroke-dasharray="12 6 4 6" />
+                    <ellipse class="aura-pulse-glow" cx="70" cy="74" rx="52" ry="52" fill="none" stroke="#818CF8" stroke-width="1.4" stroke-dasharray="5 7" opacity="0.7" />
+                    <circle cx="18" cy="62" r="3.2" fill="#22D3EE" />
+                    <circle cx="122" cy="84" r="3.2" fill="#A855F7" />
+                    <polygon points="22,34 26,38 22,42 18,38" fill="#38BDF8" />
+                </g>
+            `;
+        }
+        if (accSet.has('aura_guofeng_cloud')) {
+            html += `
+                <g class="acc-aura-layer">
+                    <path d="M12,92 Q18,82 26,88 Q32,80 38,90 Q24,96 12,92 Z" fill="#FDE68A" stroke="#D97706" stroke-width="1.2" opacity="0.9" />
+                    <path d="M102,42 Q108,32 116,38 Q122,30 128,40 Q114,46 102,42 Z" fill="#FCA5A5" stroke="#DC2626" stroke-width="1.2" opacity="0.9" />
+                    ${drawSparkle(24, 38, 5.5, '#FBBF24')}
+                    ${drawSparkle(116, 98, 5.5, '#F59E0B')}
+                </g>
+            `;
+        }
+        if (accSet.has('aura_rainbow_halo')) {
+            html += `
+                <g class="acc-aura-layer">
+                    <defs>
+                        <linearGradient id="rainbowHalo-${uid}" x1="0%" y1="0%" x2="100%" y2="100%">
+                            <stop offset="0%" stop-color="#F43F5E" />
+                            <stop offset="33%" stop-color="#FBBF24" />
+                            <stop offset="66%" stop-color="#34D399" />
+                            <stop offset="100%" stop-color="#60A5FA" />
+                        </linearGradient>
+                    </defs>
+                    <circle class="aura-spin-slow" cx="70" cy="70" r="57" fill="none" stroke="url(#rainbowHalo-${uid})" stroke-width="2.6" stroke-dasharray="14 6" opacity="0.88" />
+                    <circle class="aura-pulse-glow" cx="70" cy="70" r="49" fill="none" stroke="#FDE047" stroke-width="1.4" stroke-dasharray="4 8" opacity="0.7" />
+                    ${drawSparkle(19, 34, 6.5, '#F472B6')}
+                    ${drawSparkle(120, 34, 6.5, '#38BDF8')}
+                    ${drawSparkle(19, 104, 5.5, '#34D399')}
+                    ${drawSparkle(121, 104, 5.5, '#FDE047')}
+                </g>
+            `;
+        }
         return html;
     },
 
@@ -2158,48 +2207,185 @@ const PetRenderer = {
         `;
     },
 
+    resolvePaletteFilter(paletteId, fallbackHue = 0) {
+        if (paletteId && paletteId !== 'palette_original') {
+            const list = (typeof window !== 'undefined' && window.PALETTES_CATALOG)
+                ? window.PALETTES_CATALOG
+                : [];
+            const found = list.find(p => p.id === paletteId);
+            if (found && found.filter) return found.filter;
+        }
+        const h = Number(fallbackHue) || 0;
+        return h ? `hue-rotate(${h}deg)` : '';
+    },
+
+    renderBasePedestal(baseId, uid) {
+        if (!baseId || baseId === 'base_none') return '';
+        if (baseId === 'base_wood_moss') {
+            return `
+                <g class="pet-base-pedestal">
+                    <ellipse cx="70" cy="126" rx="44" ry="11" fill="#5D4037" stroke="#3E2723" stroke-width="1.6" />
+                    <ellipse cx="70" cy="120" rx="44" ry="10" fill="#A1887F" stroke="#5D4037" stroke-width="1.5" />
+                    <ellipse cx="70" cy="119" rx="34" ry="6.5" fill="#86EFAC" opacity="0.85" />
+                    <circle cx="38" cy="120" r="3" fill="#4ADE80" />
+                    <circle cx="101" cy="121" r="2.6" fill="#F87171" />
+                </g>
+            `;
+        }
+        if (baseId === 'base_sakura_pad') {
+            return `
+                <g class="pet-base-pedestal">
+                    <ellipse cx="70" cy="126" rx="46" ry="11" fill="#F472B6" stroke="#DB2777" stroke-width="1.5" />
+                    <ellipse cx="70" cy="120" rx="46" ry="10" fill="#FCE7F3" stroke="#F472B6" stroke-width="1.5" />
+                    <ellipse cx="70" cy="119" rx="33" ry="6" fill="#FBCFE8" />
+                    <circle cx="34" cy="121" r="3.5" fill="#F9A8D4" stroke="#EC4899" stroke-width="0.8" />
+                    <circle cx="106" cy="120" r="3.5" fill="#F9A8D4" stroke="#EC4899" stroke-width="0.8" />
+                </g>
+            `;
+        }
+        if (baseId === 'base_cyber_holo') {
+            return `
+                <g class="pet-base-pedestal">
+                    <ellipse cx="70" cy="126" rx="46" ry="11" fill="#0F172A" stroke="#22D3EE" stroke-width="1.8" />
+                    <ellipse cx="70" cy="121" rx="40" ry="8.5" fill="#1E293B" stroke="#38BDF8" stroke-width="1.4" />
+                    <ellipse class="aura-pulse-glow" cx="70" cy="120" rx="30" ry="5.5" fill="none" stroke="#00E5FF" stroke-width="1.8" stroke-dasharray="8 4" />
+                </g>
+            `;
+        }
+        if (baseId === 'base_aurora_ice') {
+            return `
+                <g class="pet-base-pedestal">
+                    <polygon points="24,122 44,112 96,112 116,122 98,133 42,133" fill="#BAE6FD" stroke="#0284C7" stroke-width="1.6" stroke-linejoin="round" />
+                    <polygon points="32,120 48,113 92,113 108,120 92,127 48,127" fill="#E0F2FE" opacity="0.9" />
+                </g>
+            `;
+        }
+        if (baseId === 'base_gold_pedestal') {
+            return `
+                <g class="pet-base-pedestal">
+                    <ellipse cx="70" cy="127" rx="46" ry="11" fill="#B45309" stroke="#78350F" stroke-width="1.5" />
+                    <ellipse cx="70" cy="121" rx="46" ry="10" fill="url(#goldGrad-${uid})" stroke="#B45309" stroke-width="1.5" />
+                    <ellipse cx="70" cy="120" rx="34" ry="6" fill="#FEF08A" opacity="0.7" />
+                    <polygon points="70,125 72,128 75,128 72.5,130 73.5,133 70,131 66.5,133 67.5,130 65,128 68,128" fill="#FFFBEB" />
+                </g>
+            `;
+        }
+        if (baseId === 'base_mythic_lotus') {
+            return `
+                <g class="pet-base-pedestal">
+                    <ellipse cx="70" cy="125" rx="46" ry="10" fill="#FDE68A" stroke="#D97706" stroke-width="1.5" />
+                    <path d="M26,123 Q34,110 46,120 Q56,108 70,118 Q84,108 94,120 Q106,110 114,123 Q94,132 70,132 Q46,132 26,123 Z" fill="#FBCFE8" stroke="#EC4899" stroke-width="1.4" />
+                    <ellipse cx="70" cy="121" rx="28" ry="5.5" fill="#FEF9C3" />
+                </g>
+            `;
+        }
+        return '';
+    },
+
+    renderFloaterLayer(floaterId, uid) {
+        if (!floaterId || floaterId === 'float_none') return '';
+        if (floaterId === 'float_star_drone') {
+            return `
+                <g transform="translate(114, 28)">
+                    <g class="pet-floater-orbit">
+                        <line x1="-10" y1="-7" x2="10" y2="-7" stroke="#38BDF8" stroke-width="2" stroke-linecap="round" />
+                        <ellipse cx="-10" cy="-9" rx="5" ry="1.8" fill="#BAE6FD" opacity="0.85" />
+                        <ellipse cx="10" cy="-9" rx="5" ry="1.8" fill="#BAE6FD" opacity="0.85" />
+                        <rect x="-9" y="-5" width="18" height="11" rx="5" fill="#1E293B" stroke="#38BDF8" stroke-width="1.5" />
+                        <circle cx="0" cy="0.5" r="3" fill="#22D3EE" />
+                        <circle cx="0" cy="0.5" r="1.2" fill="#FFFFFF" />
+                    </g>
+                </g>
+            `;
+        }
+        const list = (typeof window !== 'undefined' && window.FLOATERS_CATALOG) ? window.FLOATERS_CATALOG : [];
+        const item = list.find(f => f.id === floaterId);
+        if (!item || !item.imgUrl) return '';
+        const base = (typeof window !== 'undefined' && window.__PET_ASSET_BASE__) ? window.__PET_ASSET_BASE__ : '/shared/assets/';
+        const href = item.imgUrl.startsWith('/shared/assets/')
+            ? `${base}${item.imgUrl.slice('/shared/assets/'.length)}`
+            : item.imgUrl;
+        return `
+            <g transform="translate(103, 12)">
+                <g class="pet-floater-orbit">
+                    <circle cx="15" cy="15" r="15" fill="#FFFFFF" opacity="0.22" />
+                    <image href="${href}" x="0" y="0" width="30" height="30" preserveAspectRatio="xMidYMid meet" />
+                </g>
+            </g>
+        `;
+    },
+
+    renderYardDecorHtml(yardDecor = {}) {
+        if (!yardDecor || typeof yardDecor !== 'object') return '';
+        const svgs = {
+            decor_left_plant: `<svg viewBox="0 0 80 80"><ellipse cx="40" cy="70" rx="22" ry="6" fill="#000" opacity="0.14"/><polygon points="24,48 56,48 50,70 30,70" fill="#D97706" stroke="#78350F" stroke-width="2"/><rect x="21" y="42" width="38" height="8" rx="3" fill="#F59E0B" stroke="#78350F" stroke-width="2"/><path d="M40,42 C32,26 16,24 20,14 C28,16 36,26 40,42 Z" fill="#22C55E" stroke="#14532D" stroke-width="1.6"/><path d="M40,42 C48,24 64,22 60,12 C52,14 44,24 40,42 Z" fill="#4ADE80" stroke="#14532D" stroke-width="1.6"/><path d="M40,42 C36,22 40,10 43,8 C47,16 44,28 40,42 Z" fill="#16A34A" stroke="#14532D" stroke-width="1.6"/></svg>`,
+            decor_left_bookshelf: `<svg viewBox="0 0 80 80"><rect x="14" y="14" width="52" height="58" rx="4" fill="#B45309" stroke="#78350F" stroke-width="2"/><rect x="18" y="18" width="44" height="20" fill="#FEF3C7"/><rect x="18" y="44" width="44" height="22" fill="#FEF3C7"/><rect x="21" y="22" width="8" height="16" fill="#3B82F6"/><rect x="30" y="20" width="9" height="18" fill="#EF4444"/><rect x="40" y="24" width="8" height="14" fill="#10B981"/><rect x="22" y="48" width="10" height="18" fill="#8B5CF6"/><rect x="34" y="50" width="9" height="16" fill="#F59E0B"/><circle cx="54" cy="58" r="5" fill="#34D399"/></svg>`,
+            decor_left_holo_globe: `<svg viewBox="0 0 80 80"><ellipse cx="40" cy="68" rx="20" ry="6" fill="#1E293B" stroke="#22D3EE" stroke-width="2"/><rect x="36" y="52" width="8" height="14" fill="#334155"/><circle cx="40" cy="34" r="18" fill="#0EA5E9" fill-opacity="0.35" stroke="#22D3EE" stroke-width="2"/><ellipse cx="40" cy="34" rx="18" ry="6" fill="none" stroke="#67E8F9" stroke-width="1.4"/><ellipse cx="40" cy="34" rx="7" ry="18" fill="none" stroke="#67E8F9" stroke-width="1.4"/><circle cx="40" cy="34" r="3" fill="#A5F3FC"/></svg>`,
+            decor_left_sakura_tea: `<svg viewBox="0 0 80 80"><rect x="16" y="44" width="48" height="8" rx="4" fill="#FBCFE8" stroke="#DB2777" stroke-width="2"/><line x1="26" y1="52" x2="22" y2="70" stroke="#DB2777" stroke-width="4" stroke-linecap="round"/><line x1="54" y1="52" x2="58" y2="70" stroke="#DB2777" stroke-width="4" stroke-linecap="round"/><path d="M24,44 C24,33 38,33 38,44 Z" fill="#FFFFFF" stroke="#EC4899" stroke-width="1.6"/><circle cx="50" cy="39" r="6" fill="#F472B6" stroke="#BE185D" stroke-width="1.5"/><circle cx="50" cy="33" r="2.2" fill="#EF4444"/></svg>`,
+            decor_right_trophy: `<svg viewBox="0 0 80 80"><rect x="20" y="54" width="40" height="16" rx="3" fill="#92400E" stroke="#451A03" stroke-width="2"/><path d="M28,20 L52,20 L48,40 Q40,48 32,40 Z" fill="#FBBF24" stroke="#B45309" stroke-width="2"/><path d="M28,24 C18,24 18,35 28,35" fill="none" stroke="#F59E0B" stroke-width="2.5"/><path d="M52,24 C62,24 62,35 52,35" fill="none" stroke="#F59E0B" stroke-width="2.5"/><rect x="37" y="42" width="6" height="12" fill="#D97706"/></svg>`,
+            decor_right_pc: `<svg viewBox="0 0 80 80"><rect x="12" y="48" width="56" height="8" rx="2" fill="#334155" stroke="#0F172A" stroke-width="1.8"/><rect x="20" y="56" width="6" height="16" fill="#475569"/><rect x="54" y="56" width="6" height="16" fill="#475569"/><rect x="14" y="20" width="24" height="22" rx="3" fill="#0F172A" stroke="#22D3EE" stroke-width="2"/><rect x="42" y="20" width="24" height="22" rx="3" fill="#0F172A" stroke="#A855F7" stroke-width="2"/><line x1="18" y1="28" x2="32" y2="28" stroke="#38BDF8" stroke-width="2"/><line x1="46" y1="32" x2="60" y2="32" stroke="#E879F9" stroke-width="2"/></svg>`,
+            decor_right_lantern_stand: `<svg viewBox="0 0 80 80"><rect x="36" y="24" width="8" height="46" fill="#78350F"/><rect x="24" y="64" width="32" height="8" rx="3" fill="#57534E"/><rect x="22" y="16" width="36" height="6" rx="2" fill="#44403C"/><rect x="27" y="22" width="26" height="22" rx="4" fill="#FEF08A" stroke="#D97706" stroke-width="2"/><line x1="40" y1="22" x2="40" y2="44" stroke="#B45309" stroke-width="1.6"/></svg>`,
+            decor_right_cake_cart: `<svg viewBox="0 0 80 80"><rect x="16" y="34" width="46" height="22" rx="4" fill="#FBCFE8" stroke="#DB2777" stroke-width="2"/><path d="M12,26 Q40,14 66,26 Z" fill="#F472B6" stroke="#BE185D" stroke-width="1.8"/><circle cx="26" cy="62" r="7" fill="#FFFFFF" stroke="#DB2777" stroke-width="2"/><circle cx="52" cy="62" r="7" fill="#FFFFFF" stroke="#DB2777" stroke-width="2"/><circle cx="34" cy="31" r="5" fill="#FEF08A" stroke="#D97706" stroke-width="1.2"/><circle cx="48" cy="31" r="5" fill="#A7F3D0" stroke="#059669" stroke-width="1.2"/></svg>`,
+            decor_top_flags: `<svg viewBox="0 0 240 54"><path d="M0,10 Q120,28 240,10" fill="none" stroke="#94A3B8" stroke-width="2.2"/><polygon points="24,14 44,16 34,38" fill="#F43F5E"/><polygon points="68,18 88,19 78,42" fill="#FBBF24"/><polygon points="112,20 132,20 122,43" fill="#34D399"/><polygon points="156,19 176,18 166,42" fill="#38BDF8"/><polygon points="198,16 218,14 208,38" fill="#A855F7"/></svg>`,
+            decor_top_neon_sign: `<svg viewBox="0 0 240 54"><rect x="46" y="8" width="148" height="36" rx="12" fill="#0F172A" stroke="#22D3EE" stroke-width="2.5"/><text x="120" y="32" font-family="Microsoft YaHei, sans-serif" font-size="15" font-weight="900" fill="#67E8F9" text-anchor="middle">AI MAKER LAB</text></svg>`,
+            decor_top_star_lights: `<svg viewBox="0 0 240 54"><path d="M0,10 Q120,26 240,10" fill="none" stroke="#F59E0B" stroke-width="2"/><circle cx="36" cy="24" r="6" fill="#FEF08A" stroke="#F59E0B" stroke-width="1.5"/><circle cx="84" cy="28" r="7" fill="#FDE047" stroke="#F59E0B" stroke-width="1.5"/><circle cx="120" cy="30" r="8" fill="#FFFBEB" stroke="#F59E0B" stroke-width="1.5"/><circle cx="156" cy="28" r="7" fill="#FDE047" stroke="#F59E0B" stroke-width="1.5"/><circle cx="204" cy="24" r="6" fill="#FEF08A" stroke="#F59E0B" stroke-width="1.5"/></svg>`,
+            decor_top_red_lantern: `<svg viewBox="0 0 240 54"><line x1="74" y1="0" x2="74" y2="12" stroke="#B45309" stroke-width="2"/><ellipse cx="74" cy="26" rx="16" ry="13" fill="#EF4444" stroke="#B91C1C" stroke-width="2"/><rect x="66" y="11" width="16" height="4" fill="#FBBF24"/><rect x="66" y="38" width="16" height="4" fill="#FBBF24"/><line x1="166" y1="0" x2="166" y2="12" stroke="#B45309" stroke-width="2"/><ellipse cx="166" cy="26" rx="16" ry="13" fill="#EF4444" stroke="#B91C1C" stroke-width="2"/><rect x="158" y="11" width="16" height="4" fill="#FBBF24"/><rect x="158" y="38" width="16" height="4" fill="#FBBF24"/></svg>`
+        };
+        let html = '';
+        if (yardDecor.top && svgs[yardDecor.top]) {
+            html += `<div class="yard-decor-slot slot-top">${svgs[yardDecor.top]}</div>`;
+        }
+        if (yardDecor.left && svgs[yardDecor.left]) {
+            html += `<div class="yard-decor-slot slot-left">${svgs[yardDecor.left]}</div>`;
+        }
+        if (yardDecor.right && svgs[yardDecor.right]) {
+            html += `<div class="yard-decor-slot slot-right">${svgs[yardDecor.right]}</div>`;
+        }
+        return html;
+    },
+
     /**
-     * 三大御三家 3D 潮玩手办级分层渲染管线
+     * 三大御三家 3D 潮玩手办级分层渲染管线（支持底座、光效、肩侧随从、异色与限定皮肤，零头颈穿模）
      */
-    renderStarter3DRig(skinId, stage, accList, colorHue, level, uid) {
+    renderStarter3DRig(skinId, stage, accList, colorHue, level, uid, options = {}) {
         const base = (typeof window !== 'undefined' && window.__PET_ASSET_BASE__) ? window.__PET_ASSET_BASE__ : '/shared/assets/';
         const petKey = `${skinId}_${stage}`;
-        const anchors = this.PET_ANCHORS_3D[petKey] || this.PET_ANCHORS_3D.starter_fire_fox_1;
-        const safeList = (accList || []).filter(id => !this.getStarterAccConflict(skinId, stage, id, true));
-        const accSet = new Set(safeList);
-        const hueStyle = colorHue ? `filter: hue-rotate(${colorHue}deg);` : '';
+        const accSet = new Set(accList || []);
+        if (options && options.aura && options.aura !== 'aura_none') {
+            accSet.add(options.aura);
+        }
+        const filterStr = this.resolvePaletteFilter(options && options.palette, colorHue);
+        const hueStyle = filterStr ? `filter: ${filterStr};` : '';
 
         const auraSvg = this.renderAuraLayer(accSet, uid);
-        const bySlot = { head: [], eyes: [], back: [], neck: [], hand: [] };
-        for (const id of safeList) {
-            const sp = this.ACC_SPECS_3D[id];
-            if (sp && bySlot[sp.slot]) bySlot[sp.slot].push(id);
-        }
+        const baseSvg = this.renderBasePedestal(options && options.base, uid);
+        const floaterSvg = this.renderFloaterLayer(options && options.floater, uid);
 
-        const backHtml = bySlot.back.map(id => this.renderSingle3DAcc(id, anchors.back, uid, 'all')).join('');
-        const neckBackHtml = bySlot.neck
-            .filter(id => this.ACC_SPECS_3D[id].splitY)
-            .map(id => this.renderSingle3DAcc(id, anchors.neck, uid, 'backHalf'))
-            .join('');
-        const neckFrontHtml = bySlot.neck
-            .map(id => this.renderSingle3DAcc(id, anchors.neck, uid, this.ACC_SPECS_3D[id].splitY ? 'frontHalf' : 'all'))
-            .join('');
-        const eyesHtml = bySlot.eyes.map(id => this.renderSingle3DAcc(id, anchors.eye, uid, 'all')).join('');
-        const headHtml = bySlot.head.map(id => this.renderSingle3DAcc(id, anchors.head, uid, 'all')).join('');
-        const handHtml = bySlot.hand.map(id => this.renderSingle3DAcc(id, anchors.hand, uid, 'all')).join('');
+        let imgHref = `${base}pets/${petKey}.png`;
+        if (options && options.themeSkin) {
+            const themeList = (typeof window !== 'undefined' && window.THEME_SKINS_CATALOG) ? window.THEME_SKINS_CATALOG : [];
+            const matched = themeList.find(s => s.id === options.themeSkin && s.forSpecies === skinId);
+            if (matched) {
+                imgHref = `${base}skins/${matched.id}.png`;
+            }
+        }
 
         return `
             <svg class="pet-svg pet-svg-3d skin-${skinId} evo-stage-${stage}" viewBox="0 0 140 140" style="width: 100%; height: 100%; overflow: visible;">
+                <defs>
+                    <linearGradient id="goldGrad-${uid}" x1="0%" y1="0%" x2="100%" y2="100%">
+                        <stop offset="0%" stop-color="#FFE57F" />
+                        <stop offset="50%" stop-color="#FFD740" />
+                        <stop offset="100%" stop-color="#FF8F00" />
+                    </linearGradient>
+                </defs>
                 ${auraSvg}
-                <g class="pet-accessories-back">${backHtml}${neckBackHtml}</g>
+                ${baseSvg}
                 <g class="pet-body-tint-group" style="${hueStyle}">
-                    <image class="pet-3d-body" href="${base}pets/${petKey}.png" x="0" y="0" width="140" height="140" />
+                    <image class="pet-3d-body" href="${imgHref}" x="0" y="0" width="140" height="140" />
                 </g>
                 <g class="pet-accessories-front">
-                    ${neckFrontHtml}
-                    ${eyesHtml}
-                    ${headHtml}
-                    ${handHtml}
+                    ${floaterSvg}
                 </g>
             </svg>
         `;

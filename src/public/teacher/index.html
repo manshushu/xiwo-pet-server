@@ -35,6 +35,9 @@
             <button class="btn-tool" id="btn-revoke-all-unlocks" onclick="window.teacherApp.revokeAllHomeworkUnlocks()" title="一键收回全班通过作业解锁的个人自由活动权限">
                 <span>🔒</span> 收回作业解锁
             </button>
+            <button class="btn-tool" onclick="window.teacherApp.openTeacherGuidesModal('score')">
+                <span>📖</span> 玩法海报
+            </button>
             <button class="btn-tool" onclick="window.teacherApp.openTeacherLeaderboard()">
                 <span>🏆</span> 荣耀榜单
             </button>
@@ -55,6 +58,13 @@
             </button>
             <button class="btn-tool" onclick="window.teacherApp.openSettingsModal()">
                 <span>⚙️</span> 设置
+            </button>
+            <button class="btn-tool" id="btn-notify-toggle" onclick="window.teacherApp.handleNotifyButtonClick()" title="开启或测试浏览器桌面审批提醒">
+                <span id="notify-toggle-icon">🔔</span> <span id="notify-toggle-text">开启提醒</span>
+            </button>
+            <button class="btn-tool" id="btn-pwd-reset-queue" onclick="window.teacherApp.openPwdResetModal()" title="查看并批量审批学生密码重置申请">
+                <span>🔑</span> 重置审批
+                <span class="btn-tool-badge" id="pwd-reset-badge" style="display:none;">0</span>
             </button>
         </div>
     </header>
@@ -297,6 +307,38 @@
                 </div>
                 <div class="lb-desc-bar" id="teacher-lb-desc"></div>
                 <div class="lb-list" id="teacher-lb-list"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 弹窗 8: 学生密码重置聚合审批 -->
+    <div class="modal-overlay" id="modal-pwd-reset-requests" onclick="if(event.target===this) window.teacherApp.closeModal('modal-pwd-reset-requests')">
+        <div class="modal-window" style="max-width: 720px;">
+            <div class="modal-header">
+                <span class="modal-title">🔑 学生密码重置审批队列</span>
+                <button class="modal-close" onclick="window.teacherApp.closeModal('modal-pwd-reset-requests')">&times;</button>
+            </div>
+            <div class="modal-body" id="pwd-reset-modal-body" style="max-height: 75vh; overflow-y: auto; display:flex; flex-direction:column; gap:16px;">
+                <div style="text-align:center; color:var(--text-muted); padding:28px;">暂无待审批的密码重置申请</div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 弹窗 9: 课堂规则与玩法海报大屏投屏 -->
+    <div class="modal-overlay" id="modal-teacher-guides" onclick="if(event.target===this) window.teacherApp.closeModal('modal-teacher-guides')">
+        <div class="modal-window" style="max-width: 1120px; width: 95vw;">
+            <div class="modal-header" style="flex-wrap:wrap; gap:10px;">
+                <span class="modal-title">📖 课堂积分与宠物玩法海报（投屏讲解）</span>
+                <div style="display:flex; gap:6px; margin-left:auto; flex-wrap:wrap;" id="teacher-guides-tabs">
+                    <button type="button" class="btn-tool active" data-guide="score" onclick="window.teacherApp.switchTeacherGuidePoster('score')">💰 积分规则</button>
+                    <button type="button" class="btn-tool" data-guide="wardrobe" onclick="window.teacherApp.switchTeacherGuidePoster('wardrobe')">🎨 换装3步走</button>
+                    <button type="button" class="btn-tool" data-guide="sets" onclick="window.teacherApp.switchTeacherGuidePoster('sets')">🎁 套装与盲盒</button>
+                    <button type="button" class="btn-tool" data-guide="yard" onclick="window.teacherApp.switchTeacherGuidePoster('yard')">🏡 小窝与串门</button>
+                </div>
+                <button class="modal-close" onclick="window.teacherApp.closeModal('modal-teacher-guides')">&times;</button>
+            </div>
+            <div class="modal-body" style="padding:12px; text-align:center;">
+                <img id="teacher-guide-poster-img" src="/shared/assets/score_rules_poster.png" alt="玩法规则海报" style="width:100%; height:auto; border-radius:12px; display:block;">
             </div>
         </div>
     </div>

@@ -74,7 +74,7 @@ class Broadcaster {
             };
         });
         const permissions = dataStore.getPermissions();
-        this.broadcastAll('class_state', { students, permissions });
+        this.broadcastAll('class_state', { className: cfg.className, students, permissions });
     }
 }
 

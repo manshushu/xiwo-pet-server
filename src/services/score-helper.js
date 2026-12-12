@@ -66,6 +66,10 @@ function addPetExpWithEvolution(pet, expDelta) {
 
     const newLevel = Number(pet.level) || 0;
     const newStage = getEvolutionStage(newLevel);
+    const gachaTicketsGained = newLevel > oldLevel ? (newLevel - oldLevel) : 0;
+    if (gachaTicketsGained > 0) {
+        pet.gachaTickets = (Number(pet.gachaTickets) || 0) + gachaTicketsGained;
+    }
     return {
         leveledUp,
         oldLevel,
@@ -73,7 +77,8 @@ function addPetExpWithEvolution(pet, expDelta) {
         oldStage,
         newStage,
         evolved: newStage > oldStage,
-        reachedMax: newLevel === 10 && oldLevel < 10
+        reachedMax: newLevel === 10 && oldLevel < 10,
+        gachaTicketsGained
     };
 }
 
@@ -88,6 +93,7 @@ function broadcastPetLevelUpIfNeeded(student, evoResult) {
         newStage: evoResult.newStage,
         evolved: evoResult.evolved,
         reachedMax: evoResult.reachedMax,
+        gachaTicketsGained: evoResult.gachaTicketsGained || 0,
         skinId: student.pet?.currentSkin
     });
 }

@@ -1,4 +1,12 @@
-const { RANKS_CATALOG, LEADERBOARD_TYPES } = require('../public/shared/js/skins-catalog');
+const {
+    RANKS_CATALOG,
+    LEADERBOARD_TYPES,
+    BASES_CATALOG,
+    FLOATERS_CATALOG,
+    AURAS_CATALOG,
+    PALETTES_CATALOG,
+    resolveActiveOutfitSet
+} = require('../public/shared/js/skins-catalog');
 
 function getCurrentIsoWeekKey(date = new Date()) {
     const tmp = new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()));
@@ -22,8 +30,15 @@ function getCollectionCount(pet = {}) {
     const frames = Array.isArray(pet.unlockedFrames) ? pet.unlockedFrames.length : 1;
     const titles = Array.isArray(pet.unlockedTitles) ? pet.unlockedTitles.length : 1;
     const accs = Array.isArray(pet.unlockedAccessories) ? pet.unlockedAccessories.length : 0;
+    const bases = Array.isArray(pet.unlockedBases) ? pet.unlockedBases.filter(id => id !== 'base_none').length : 0;
+    const floaters = Array.isArray(pet.unlockedFloaters) ? pet.unlockedFloaters.filter(id => id !== 'float_none' && id !== 'float_book').length : 0;
+    const auras = Array.isArray(pet.unlockedAuras) ? pet.unlockedAuras.filter(id => id !== 'aura_none' && !['aura_stars', 'aura_sakura', 'aura_notes', 'aura_fire', 'aura_snow'].includes(id)).length : 0;
+    const palettes = Array.isArray(pet.unlockedPalettes) ? pet.unlockedPalettes.filter(id => id !== 'palette_original').length : 0;
+    const yardDecor = Array.isArray(pet.unlockedYardDecor) ? pet.unlockedYardDecor.filter(id => id !== 'decor_left_plant').length : 0;
+    const themeSkins = Array.isArray(pet.unlockedThemeSkins) ? pet.unlockedThemeSkins.length : 0;
     const dex = Array.isArray(pet.dex) ? pet.dex.length : 0;
-    return skins + bgs + frames + titles + accs + dex * 3;
+    const setBonus = resolveActiveOutfitSet(pet).activeSet ? 3 : 0;
+    return skins + bgs + frames + titles + accs + bases + floaters + auras + palettes + yardDecor + themeSkins * 2 + dex * 3 + setBonus;
 }
 
 function getEffectiveTotalScore(pet = {}) {
@@ -131,6 +146,7 @@ function computeClassHonorBadges(students, currentPeriodKey) {
 function formatLeaderboardRow(item, idx, badgeMap) {
     const s = item.student;
     const pet = s.pet || {};
+    const activeSet = resolveActiveOutfitSet(pet).activeSet;
     return {
         rank: idx + 1,
         id: s.id,
@@ -140,6 +156,7 @@ function formatLeaderboardRow(item, idx, badgeMap) {
         score: item.score,
         honorScore: item.metrics.honorScore,
         rankInfo: item.metrics.rank,
+        activeSet,
         honorBadges: badgeMap ? (badgeMap.get(s.id) || []) : [],
         pet: {
             level: pet.level || 0,
@@ -147,10 +164,57 @@ function formatLeaderboardRow(item, idx, badgeMap) {
             currentBackground: pet.currentBackground || null,
             currentFrame: pet.currentFrame || 'default_wood',
             currentTitle: pet.currentTitle || null,
+            currentBase: pet.currentBase || 'base_none',
+            currentFloater: pet.currentFloater || 'float_none',
+            currentAura: pet.currentAura || 'aura_none',
+            currentPalette: pet.currentPalette || 'palette_original',
+            currentThemeSkin: pet.currentThemeSkin || null,
             accessories: pet.accessories || [],
             colorHue: pet.colorHue || 0
         }
     };
+}
+
+function evaluateMilestoneUnlocks(student, currentPeriodKey) {
+    if (!student || !student.pet) return [];
+    const pet = student.pet;
+    const metrics = computeStudentMetrics(student, currentPeriodKey);
+    const rankOrder = ['bronze_pet', 'silver_buddy', 'gold_guard', 'platinum_knight', 'diamond_lord', 'star_master', 'glory_king'];
+    const rankIdx = rankOrder.indexOf(metrics.rank?.id || 'bronze_pet');
+
+    const conditions = {
+        checkin_3: (Number(pet.checkinDays) || 0) >= 3,
+        rank_silver: rankIdx >= 1,
+        rank_gold: rankIdx >= 2,
+        level_7: (Number(pet.level) || 0) >= 7,
+        dex_1: Array.isArray(pet.dex) && pet.dex.length >= 1
+    };
+
+    const newlyUnlocked = [];
+    const checkCatalog = (catalog, field, defaults, category) => {
+        if (!Array.isArray(pet[field])) pet[field] = [...defaults];
+        for (const item of catalog) {
+            if (item.unlockType === 'milestone' && item.milestoneKey && conditions[item.milestoneKey]) {
+                if (!pet[field].includes(item.id)) {
+                    pet[field].push(item.id);
+                    newlyUnlocked.push({
+                        category,
+                        id: item.id,
+                        name: item.name,
+                        icon: item.icon || '🎁',
+                        milestoneDesc: item.milestoneDesc || ''
+                    });
+                }
+            }
+        }
+    };
+
+    checkCatalog(BASES_CATALOG, 'unlockedBases', ['base_none'], 'base');
+    checkCatalog(FLOATERS_CATALOG, 'unlockedFloaters', ['float_none', 'float_book'], 'floater');
+    checkCatalog(AURAS_CATALOG, 'unlockedAuras', ['aura_none', 'aura_stars', 'aura_sakura', 'aura_notes', 'aura_fire', 'aura_snow'], 'aura');
+    checkCatalog(PALETTES_CATALOG, 'unlockedPalettes', ['palette_original'], 'palette');
+
+    return newlyUnlocked;
 }
 
 function buildLeaderboard({ board = 'honor', students = [], currentPeriodKey, selfStudentId = null, selfClassName = null, gradeData = null }) {
@@ -213,5 +277,6 @@ module.exports = {
     resolveRankInfo,
     computeStudentMetrics,
     computeClassHonorBadges,
-    buildLeaderboard
+    buildLeaderboard,
+    evaluateMilestoneUnlocks
 };

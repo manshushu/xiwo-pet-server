@@ -8,6 +8,7 @@ const { applyStudentScoreChange } = require('../services/score-helper');
 const { getCurrentPeriodKey, computeStudentMetrics, computeClassHonorBadges, buildLeaderboard } = require('../services/ranking-helper');
 const { LEADERBOARD_TYPES } = require('../public/shared/js/skins-catalog');
 const { buildAuditLogs, revertSingleLog } = require('../services/recovery-helper');
+const pwdResetQueue = require('../services/pwd-reset-queue');
 const {
     hasValidTeacherCookie,
     setTeacherAuthCookie,
@@ -304,6 +305,75 @@ router.post('/student/reset-pwd', (req, res) => {
         return res.json({ success: true, message: `密码已成功重置为 ${newPassword}，登录锁定已同步解除` });
     }
     res.status(404).json({ success: false, message: '学生未找到' });
+});
+
+// 获取待审批的密码重置申请列表
+router.get('/pwd-reset-requests', (req, res) => {
+    const queue = pwdResetQueue.getPendingList();
+    res.json({ success: true, ...queue });
+});
+
+// 批准单条密码重置申请（自动重置为初始密码并更新常用机位）
+router.post('/pwd-reset-requests/approve', (req, res) => {
+    const { studentId } = req.body || {};
+    const result = pwdResetQueue.approveOne(studentId);
+    const queue = pwdResetQueue.getPendingList();
+    broadcaster.broadcastToTeachers('pwd_reset_queue_update', queue);
+    if (!result.ok) {
+        return res.status(404).json({ success: false, message: result.message, ...queue });
+    }
+    res.json({
+        success: true,
+        message: `已批准 ${result.displayName} 的密码重置申请`,
+        ...queue
+    });
+});
+
+// 一键批准全部可信申请（本人常用机位）
+router.post('/pwd-reset-requests/approve-trusted', (req, res) => {
+    const result = pwdResetQueue.approveAllTrusted();
+    const queue = pwdResetQueue.getPendingList();
+    broadcaster.broadcastToTeachers('pwd_reset_queue_update', queue);
+    res.json({
+        success: true,
+        approvedCount: result.approvedCount,
+        approvedNames: result.approvedNames,
+        message: result.approvedCount > 0
+            ? `已一键批准 ${result.approvedCount} 条本人常用机位申请`
+            : '当前没有可一键批准的可信申请',
+        ...queue
+    });
+});
+
+// 拒绝单条密码重置申请
+router.post('/pwd-reset-requests/reject', (req, res) => {
+    const { studentId } = req.body || {};
+    const result = pwdResetQueue.rejectOne(studentId);
+    const queue = pwdResetQueue.getPendingList();
+    broadcaster.broadcastToTeachers('pwd_reset_queue_update', queue);
+    if (!result.ok) {
+        return res.status(404).json({ success: false, message: result.message, ...queue });
+    }
+    res.json({
+        success: true,
+        message: `已拒绝 ${result.displayName} 的重置申请`,
+        ...queue
+    });
+});
+
+// 一键拒绝全部异常/非本人常用机位申请
+router.post('/pwd-reset-requests/reject-untrusted', (req, res) => {
+    const result = pwdResetQueue.rejectAllUntrusted();
+    const queue = pwdResetQueue.getPendingList();
+    broadcaster.broadcastToTeachers('pwd_reset_queue_update', queue);
+    res.json({
+        success: true,
+        rejectedCount: result.rejectedCount,
+        message: result.rejectedCount > 0
+            ? `已拒绝 ${result.rejectedCount} 条异常/非本机位申请`
+            : '当前没有异常或非本机位申请',
+        ...queue
+    });
 });
 
 // 冻结/解冻学生

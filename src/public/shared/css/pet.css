@@ -129,6 +129,74 @@
     50% { transform: translateY(-4px) scale(1.04); }
 }
 
+.pet-floater-orbit {
+    animation: floaterOrbit 3.2s infinite ease-in-out;
+}
+
+@keyframes floaterOrbit {
+    0%, 100% { transform: translateY(0px); }
+    50% { transform: translateY(-5px); }
+}
+
+.aura-spin-slow {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: haloRotate 14s infinite linear;
+}
+
+.aura-pulse-glow {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: auraPulseGlow 2.4s infinite ease-in-out;
+}
+
+@keyframes auraPulseGlow {
+    0%, 100% { opacity: 0.45; transform: scale(0.98); }
+    50% { opacity: 0.95; transform: scale(1.03); }
+}
+
+.yard-decor-layer {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 12;
+}
+
+.yard-decor-slot {
+    position: absolute;
+    pointer-events: none;
+}
+
+.yard-decor-slot.slot-top {
+    top: 4px;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 240px;
+    height: 54px;
+}
+
+.yard-decor-slot.slot-left {
+    left: 22px;
+    bottom: 34px;
+    width: 82px;
+    height: 82px;
+    filter: drop-shadow(0 6px 10px rgba(15, 23, 42, 0.2));
+}
+
+.yard-decor-slot.slot-right {
+    right: 22px;
+    bottom: 34px;
+    width: 82px;
+    height: 82px;
+    filter: drop-shadow(0 6px 10px rgba(15, 23, 42, 0.2));
+}
+
+.yard-decor-slot svg {
+    width: 100%;
+    height: 100%;
+    display: block;
+}
+
 .evo-awakened-halo {
     transform-box: fill-box;
     transform-origin: center;

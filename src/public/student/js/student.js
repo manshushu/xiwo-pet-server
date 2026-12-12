@@ -73,10 +73,18 @@ class StudentApp {
                 this.personalUnlock = data.personalUnlock || data.student?.personalUnlock || null;
                 if (data.config) this.config = data.config;
                 this.updateUi();
+                this.notifyMilestoneUnlocks(data.newlyUnlocked);
             }
         } catch (e) {
             console.error('获取个人档案失败', e);
         }
+    }
+
+    notifyMilestoneUnlocks(newlyUnlocked) {
+        if (!Array.isArray(newlyUnlocked) || newlyUnlocked.length === 0) return;
+        const names = newlyUnlocked.map(x => `${x.icon || '🎁'} ${x.name}`).join('、');
+        this.playAudioReward();
+        this.triggerBubble(`🏆 达成里程碑！免费解锁新装扮：${names}`);
     }
 
     getSkinConfig(skinId) {
@@ -134,6 +142,25 @@ class StudentApp {
         if (lv >= 7) return '觉醒期 ✨';
         if (lv >= 4) return '成长期 🌟';
         return '幼年期 🌱';
+    }
+
+    getPetRenderOptions(pet = {}, overrides = {}) {
+        return {
+            level: pet.level !== undefined && pet.level !== null ? Number(pet.level) : 1,
+            isCracked: Boolean(pet.isCracked),
+            base: pet.currentBase || 'base_none',
+            floater: pet.currentFloater || 'float_none',
+            aura: pet.currentAura || 'aura_none',
+            palette: pet.currentPalette || 'palette_original',
+            themeSkin: pet.currentThemeSkin || null,
+            ...overrides
+        };
+    }
+
+    renderYardDecor(containerId, yardDecor) {
+        const el = document.getElementById(containerId);
+        if (!el || !window.PetRenderer?.renderYardDecorHtml) return;
+        el.innerHTML = window.PetRenderer.renderYardDecorHtml(yardDecor || {});
     }
 
     // ── 界面与庭院状态渲染 ────────────────────────────────────
@@ -227,11 +254,12 @@ class StudentApp {
         const sceneInfo = this.resolvePetScene(pet);
         const stageName = level <= 0 ? '神秘宠物蛋' : this.getSkinStageName(skinCfg, level);
 
-        // 切换专属庭院背景图
+        // 切换专属庭院背景图与3槽摆件
         const bgEl = document.getElementById('courtyard-bg');
         if (bgEl && sceneInfo.bgUrl) {
             bgEl.style.backgroundImage = `url('${sceneInfo.bgUrl}')`;
         }
+        this.renderYardDecor('courtyard-decor-layer', pet.yardDecor);
 
         const sceneTitle = document.getElementById('courtyard-scene-title');
         if (sceneTitle) sceneTitle.textContent = `${sceneInfo.sceneName} · ${stageName}`;
@@ -244,10 +272,10 @@ class StudentApp {
         if (rig) {
             rig.innerHTML = window.PetRenderer.renderSvg(
                 pet.currentSkin || 'default_cat',
-                [],
+                pet.accessories || [],
                 pet.colorHue || 0,
                 175,
-                { level, isCracked: Boolean(pet.isCracked) }
+                this.getPetRenderOptions(pet, { level, isCracked: Boolean(pet.isCracked) })
             );
             rig.classList.toggle('pet-max-mythic', level >= 10);
         }
@@ -259,11 +287,12 @@ class StudentApp {
         const myPet = this.student.pet || {};
         const hostScene = this.resolvePetScene(hostPet);
 
-        // 庭院切换为被拜访同学当前布置的庭院背景
+        // 庭院切换为被拜访同学当前布置的庭院背景与摆件
         const bgEl = document.getElementById('courtyard-bg');
         if (bgEl && hostScene.bgUrl) {
             bgEl.style.backgroundImage = `url('${hostScene.bgUrl}')`;
         }
+        this.renderYardDecor('courtyard-decor-layer', hostPet.yardDecor);
 
         const sceneTitle = document.getElementById('courtyard-scene-title');
         if (sceneTitle) sceneTitle.textContent = `${this.visitingHost.displayName} 的 ${hostScene.sceneName}`;
@@ -282,7 +311,7 @@ class StudentApp {
             hostPet.accessories || [],
             hostPet.colorHue || 0,
             175,
-            { level: hostPet.level || 1 }
+            this.getPetRenderOptions(hostPet, { level: hostPet.level || 1 })
         );
         this.setDialogue(`欢迎来我家小窝做客呀！✨`);
 
@@ -297,7 +326,7 @@ class StudentApp {
             myPet.accessories || [],
             myPet.colorHue || 0,
             155,
-            { level: myPet.level || 1 }
+            this.getPetRenderOptions(myPet, { level: myPet.level || 1 })
         );
     }
 
@@ -711,6 +740,7 @@ class StudentApp {
                 this.playAudioReward();
                 this.triggerBubble('📅 每日签到成功！+10💰 +10成长值');
                 this.triggerPetJump();
+                this.notifyMilestoneUnlocks(data.newlyUnlocked);
             } else {
                 alert(data.message || '今日已完成签到');
             }
@@ -1253,24 +1283,59 @@ class StudentApp {
         }
     }
 
-    // ── 个性化装扮商店（庭院背景 / 名片边框 / 荣誉称号） ──────────
+    // ── 统一潮玩装扮中心（左实景预览 + 右10分类 + 方案槽 + 盲盒） ──
     openBackgroundShop(filterStyle = null, category = null) {
+        const pet = this.student?.pet || {};
+        this.wardrobeDraft = {
+            currentBase: pet.currentBase || 'base_none',
+            currentFloater: pet.currentFloater || 'float_none',
+            currentAura: pet.currentAura || 'aura_none',
+            currentPalette: pet.currentPalette || 'palette_original',
+            currentThemeSkin: pet.currentThemeSkin || null,
+            currentBackground: pet.currentBackground || null,
+            currentFrame: pet.currentFrame || 'default_wood',
+            currentTitle: pet.currentTitle || null,
+            yardDecor: {
+                left: pet.yardDecor?.left || 'decor_left_plant',
+                right: pet.yardDecor?.right || null,
+                top: pet.yardDecor?.top || null
+            },
+            accessories: Array.from(pet.accessories || [])
+        };
+        this.lastGachaResult = null;
         if (category) {
             this.shopCategory = category;
         } else if (!this.shopCategory) {
-            this.shopCategory = 'bg';
+            this.shopCategory = window.PetRenderer?.isStarterSpecies?.(pet.currentSkin) ? 'themeSkin' : 'base';
         }
-        if (filterStyle) {
-            this.bgShopFilter = filterStyle;
-        } else if (!this.bgShopFilter) {
-            this.bgShopFilter = 'all';
-        }
+        this.bgShopFilter = filterStyle || this.bgShopFilter || 'all';
         this.openModal('modal-bg-shop');
         this.renderBackgroundShop();
     }
 
+    resetWardrobeDraft() {
+        const pet = this.student?.pet || {};
+        this.wardrobeDraft = {
+            currentBase: pet.currentBase || 'base_none',
+            currentFloater: pet.currentFloater || 'float_none',
+            currentAura: pet.currentAura || 'aura_none',
+            currentPalette: pet.currentPalette || 'palette_original',
+            currentThemeSkin: pet.currentThemeSkin || null,
+            currentBackground: pet.currentBackground || null,
+            currentFrame: pet.currentFrame || 'default_wood',
+            currentTitle: pet.currentTitle || null,
+            yardDecor: {
+                left: pet.yardDecor?.left || 'decor_left_plant',
+                right: pet.yardDecor?.right || null,
+                top: pet.yardDecor?.top || null
+            },
+            accessories: Array.from(pet.accessories || [])
+        };
+        this.renderBackgroundShop();
+    }
+
     switchShopCategory(category) {
-        this.shopCategory = category || 'bg';
+        this.shopCategory = category || 'themeSkin';
         this.renderBackgroundShop();
     }
 
@@ -1280,22 +1345,169 @@ class StudentApp {
     }
 
     resetCurrentCategoryItem() {
-        const cat = this.shopCategory || 'bg';
-        if (cat === 'bg') return this.equipBackground('auto');
-        if (cat === 'frame') return this.equipCosmetic('frame', 'default_wood');
-        if (cat === 'title') return this.equipCosmetic('title', 'none');
+        if (!this.wardrobeDraft) return;
+        const cat = this.shopCategory || 'themeSkin';
+        if (cat === 'themeSkin') this.wardrobeDraft.currentThemeSkin = null;
+        else if (cat === 'base') this.wardrobeDraft.currentBase = 'base_none';
+        else if (cat === 'floater') this.wardrobeDraft.currentFloater = 'float_none';
+        else if (cat === 'aura') this.wardrobeDraft.currentAura = 'aura_none';
+        else if (cat === 'palette') this.wardrobeDraft.currentPalette = 'palette_original';
+        else if (cat === 'yardDecor') this.wardrobeDraft.yardDecor = { left: 'decor_left_plant', right: null, top: null };
+        else if (cat === 'bg') this.wardrobeDraft.currentBackground = null;
+        else if (cat === 'frame') this.wardrobeDraft.currentFrame = 'default_wood';
+        else if (cat === 'title') this.wardrobeDraft.currentTitle = null;
+        this.renderBackgroundShop();
+    }
+
+    getWardrobeCategoryMeta(cat) {
+        const pet = this.student?.pet || {};
+        const map = {
+            themeSkin: { catalog: window.THEME_SKINS_CATALOG || [], unlocked: pet.unlockedThemeSkins || [], draftKey: 'currentThemeSkin', noneId: null },
+            base: { catalog: window.BASES_CATALOG || [], unlocked: pet.unlockedBases || ['base_none'], draftKey: 'currentBase', noneId: 'base_none' },
+            floater: { catalog: window.FLOATERS_CATALOG || [], unlocked: pet.unlockedFloaters || ['float_none', 'float_book'], draftKey: 'currentFloater', noneId: 'float_none' },
+            aura: { catalog: window.AURAS_CATALOG || [], unlocked: pet.unlockedAuras || ['aura_none', 'aura_stars', 'aura_sakura', 'aura_notes', 'aura_fire', 'aura_snow'], draftKey: 'currentAura', noneId: 'aura_none' },
+            palette: { catalog: window.PALETTES_CATALOG || [], unlocked: pet.unlockedPalettes || ['palette_original'], draftKey: 'currentPalette', noneId: 'palette_original' },
+            yardDecor: { catalog: window.YARD_DECOR_CATALOG || [], unlocked: pet.unlockedYardDecor || ['decor_left_plant'], draftKey: 'yardDecor', noneId: null },
+            bg: { catalog: window.BACKGROUNDS_CATALOG || [], unlocked: pet.unlockedBackgrounds || ['sunny_courtyard'], draftKey: 'currentBackground', noneId: null },
+            frame: { catalog: window.FRAMES_CATALOG || [], unlocked: pet.unlockedFrames || ['default_wood'], draftKey: 'currentFrame', noneId: 'default_wood' },
+            title: { catalog: window.TITLES_CATALOG || [], unlocked: pet.unlockedTitles || ['classroom_rookie'], draftKey: 'currentTitle', noneId: null }
+        };
+        return map[cat] || null;
+    }
+
+    getDraftUnownedItems() {
+        const d = this.wardrobeDraft;
+        if (!d) return [];
+        const unowned = [];
+        const check = (cat, id) => {
+            if (!id || id === 'base_none' || id === 'float_none' || id === 'aura_none' || id === 'palette_original' || id === 'default_wood') return;
+            const meta = this.getWardrobeCategoryMeta(cat);
+            const item = meta?.catalog.find(x => x.id === id);
+            if (!item) return;
+            const isOwned = (item.price === 0 && item.unlockType !== 'milestone') || meta.unlocked.includes(id);
+            if (!isOwned) unowned.push(item.name);
+        };
+        check('themeSkin', d.currentThemeSkin);
+        check('base', d.currentBase);
+        check('floater', d.currentFloater);
+        check('aura', d.currentAura);
+        check('palette', d.currentPalette);
+        check('bg', d.currentBackground);
+        check('frame', d.currentFrame);
+        check('title', d.currentTitle);
+        ['left', 'right', 'top'].forEach(slot => check('yardDecor', d.yardDecor?.[slot]));
+        return unowned;
+    }
+
+    renderWardrobePreview() {
+        const pet = this.student?.pet || {};
+        const d = this.wardrobeDraft || pet;
+        const previewCard = document.getElementById('wardrobe-preview-card');
+        const stage = document.getElementById('wardrobe-preview-stage');
+        const petEl = document.getElementById('wardrobe-preview-pet');
+        const nameEl = document.getElementById('wardrobe-preview-name');
+        const badgesEl = document.getElementById('wardrobe-preview-badges');
+        const setTipEl = document.getElementById('wardrobe-set-tip');
+        const noticeEl = document.getElementById('wardrobe-preview-notice');
+        if (!previewCard || !stage || !petEl) return;
+
+        const frameId = d.currentFrame || 'default_wood';
+        previewCard.className = `wardrobe-preview-card frame-${frameId}`;
+
+        const scene = this.resolvePetScene({ currentSkin: pet.currentSkin || 'default_cat', currentBackground: d.currentBackground });
+        stage.style.backgroundImage = `url('${scene.bgUrl}')`;
+        this.renderYardDecor('wardrobe-preview-decor', d.yardDecor);
+
+        petEl.innerHTML = window.PetRenderer.renderSvg(
+            pet.currentSkin || 'default_cat',
+            d.accessories || pet.accessories || [],
+            pet.colorHue || 0,
+            145,
+            this.getPetRenderOptions({ ...pet, ...d }, { level: pet.level || 1, isCracked: Boolean(pet.isCracked) })
+        );
+
+        if (nameEl) nameEl.textContent = this.student.displayName;
+        const setRes = typeof window.resolveActiveOutfitSet === 'function' ? window.resolveActiveOutfitSet(d) : { activeSet: null, counts: {} };
+        const titleCfg = this.getTitleConfig(d.currentTitle);
+        const rankInfo = this.student.rankInfo;
+        if (badgesEl) {
+            const rankHtml = rankInfo ? `<span class="rank-badge" style="background:${rankInfo.bg}; color:${rankInfo.color};">${rankInfo.icon} ${rankInfo.name}</span>` : '';
+            const titleHtml = titleCfg ? `<span class="title-badge ${titleCfg.style || 'cozy'}">${titleCfg.icon} ${titleCfg.name}</span>` : '';
+            const setHtml = setRes.activeSet ? `<span class="set-bonus-badge" style="background:${setRes.activeSet.bg}; color:${setRes.activeSet.color};">${setRes.activeSet.icon} ${setRes.activeSet.badgeText}</span>` : '';
+            badgesEl.innerHTML = `${rankHtml}${titleHtml}${setHtml}`;
+        }
+
+        if (setTipEl) {
+            if (setRes.activeSet) {
+                setTipEl.innerHTML = `✨ 已激活 <strong>${setRes.activeSet.name}套装</strong>（${setRes.activeSet.count}件）：大屏流光角标 + 收藏度额外 +3！`;
+                setTipEl.style.background = '#ECFDF5';
+                setTipEl.style.color = '#047857';
+            } else {
+                const topPair = Object.entries(setRes.counts || {}).sort((a, b) => b[1] - a[1])[0];
+                const topSet = (window.OUTFIT_SETS_CATALOG || []).find(s => s.id === topPair?.[0]);
+                setTipEl.innerHTML = topSet && topPair[1] > 0
+                    ? `再搭 <strong>${Math.max(1, 3 - topPair[1])}</strong> 件「${topSet.icon} ${topSet.name}」即可激活套装流光！`
+                    : '凑齐任意 3 件同主题装扮可激活大屏流光套装！';
+                setTipEl.style.background = '#EFF6FF';
+                setTipEl.style.color = '#0369A1';
+            }
+        }
+
+        const unowned = this.getDraftUnownedItems();
+        if (noticeEl) {
+            if (unowned.length > 0) {
+                noticeEl.style.display = 'block';
+                noticeEl.textContent = `🔒 正在试穿未解锁装扮：${unowned.join('、')}（先购买或取消试穿后才能保存）`;
+            } else {
+                noticeEl.style.display = 'none';
+            }
+        }
+
+        this.renderWardrobePresets();
+    }
+
+    renderWardrobePresets() {
+        const row = document.getElementById('wardrobe-presets-row');
+        if (!row) return;
+        const presets = Array.isArray(this.student?.pet?.outfitPresets) ? this.student.pet.outfitPresets : [null, null, null];
+        row.innerHTML = [0, 1, 2].map(idx => {
+            const p = presets[idx];
+            if (p) {
+                return `
+                    <div class="preset-slot-card">
+                        <div class="preset-slot-name" title="${p.name}">${p.name}</div>
+                        <div class="preset-slot-btns">
+                            <button type="button" class="preset-mini-btn" onclick="window.studentApp.handlePresetSlot(${idx}, 'apply')">穿戴</button>
+                            <button type="button" class="preset-mini-btn save" onclick="window.studentApp.handlePresetSlot(${idx}, 'save')">覆盖</button>
+                            <button type="button" class="preset-mini-btn del" onclick="window.studentApp.handlePresetSlot(${idx}, 'delete')">删</button>
+                        </div>
+                    </div>
+                `;
+            }
+            return `
+                <div class="preset-slot-card">
+                    <div class="preset-slot-name" style="color:#94A3B8;">空方案 ${idx + 1}</div>
+                    <div class="preset-slot-btns">
+                        <button type="button" class="preset-mini-btn save" onclick="window.studentApp.handlePresetSlot(${idx}, 'save')">💾 存当前</button>
+                    </div>
+                </div>
+            `;
+        }).join('');
     }
 
     renderBackgroundShop() {
         const container = document.getElementById('bg-shop-container');
         if (!container) return;
 
-        const pet = this.student.pet || {};
+        const pet = this.student?.pet || {};
         const coinsEl = document.getElementById('bg-modal-coins');
         if (coinsEl) coinsEl.textContent = pet.coins || 0;
+        const shardsEl = document.getElementById('bg-modal-shards');
+        if (shardsEl) shardsEl.textContent = pet.gachaShards || 0;
+        const ticketsEl = document.getElementById('bg-modal-tickets');
+        if (ticketsEl) ticketsEl.textContent = pet.gachaTickets || 0;
 
-        const cat = this.shopCategory || 'bg';
-        const myLevel = pet.level || 1;
+        const cat = this.shopCategory || 'themeSkin';
         const activeStyle = this.bgShopFilter || 'all';
 
         document.querySelectorAll('#shop-cat-tabs .shop-cat-tab').forEach(btn => {
@@ -1305,157 +1517,410 @@ class StudentApp {
             btn.classList.toggle('active', btn.dataset.style === activeStyle);
         });
 
-        const autoBtn = document.getElementById('btn-bg-reset-auto');
-        if (cat === 'bg') {
-            const currentBg = pet.currentBackground || null;
-            if (autoBtn) {
-                autoBtn.style.display = 'inline-flex';
-                autoBtn.disabled = !currentBg;
-                autoBtn.textContent = currentBg ? '🐾 恢复跟随物种默认' : '✓ 当前已跟随物种默认';
+        const toolbar = document.getElementById('wardrobe-toolbar');
+        if (toolbar) toolbar.style.display = cat === 'gacha' ? 'none' : 'flex';
+
+        this.renderWardrobePreview();
+
+        if (cat === 'gacha') {
+            this._renderGachaPanel(container, pet);
+            return;
+        }
+        if (cat === 'yardDecor') {
+            this._renderYardDecorGrid(container, pet, activeStyle);
+            return;
+        }
+        this._renderWardrobeGrid(container, pet, cat, activeStyle);
+    }
+
+    _renderWardrobeGrid(container, pet, cat, activeStyle) {
+        const meta = this.getWardrobeCategoryMeta(cat);
+        if (!meta) return;
+        const d = this.wardrobeDraft || {};
+        const myLevel = Number(pet.level) || 1;
+        const isStarter = Boolean(window.PetRenderer?.isStarterSpecies?.(pet.currentSkin));
+        let list = meta.catalog.filter(item => activeStyle === 'all' || !item.style || item.style === activeStyle);
+        if (cat === 'themeSkin' && isStarter) {
+            list = list.slice().sort((a, b) => (a.forSpecies === pet.currentSkin ? -1 : 1) - (b.forSpecies === pet.currentSkin ? -1 : 1));
+        }
+
+        let extraHtml = '';
+        if (cat === 'themeSkin' && !isStarter) {
+            extraHtml = `<div style="margin-bottom:10px; padding:10px 12px; border-radius:12px; background:#FFFBEB; border:1px dashed #F59E0B; font-size:12px; color:#92400E;">
+                💡 整套 3D 手办皮肤专为「火狐 / 企鹅 / 恐龙」御三家定制；你当前使用的是经典手绘物种，可去「🎨 异色」里体验五官捏脸，或切换御三家物种后穿戴！
+            </div>`;
+        }
+
+        const cardsHtml = list.map(item => {
+            const isOwned = (item.price === 0 && item.unlockType !== 'milestone') || meta.unlocked.includes(item.id);
+            const isPreviewing = d[meta.draftKey] === item.id;
+            const isEquipped = pet[meta.draftKey] === item.id;
+            const reqLv = Number(item.reqLevel) || 1;
+            const levelLocked = reqLv > 1 && reqLv > myLevel;
+            const speciesMismatch = cat === 'themeSkin' && item.forSpecies && item.forSpecies !== pet.currentSkin;
+
+            let thumbHtml = `<span style="font-size:30px;">${item.icon || '✨'}</span>`;
+            if (cat === 'themeSkin' && item.imgUrl) {
+                thumbHtml = `<img src="${item.imgUrl}" alt="${item.name}">`;
+            } else if (cat === 'floater' && item.imgUrl) {
+                thumbHtml = `<img src="${item.imgUrl}" alt="${item.name}">`;
+            } else if (cat === 'palette') {
+                thumbHtml = `<div style="width:44px; height:44px; border-radius:50%; background:${item.swatch || '#ff9800'}; border:3px solid #fff; box-shadow:0 3px 10px rgba(0,0,0,0.18);"></div>`;
+            } else if (cat === 'bg' && item.bgUrl) {
+                thumbHtml = `<div style="position:absolute; inset:0; background:url('${item.bgUrl}') center/cover;"></div>`;
+            } else if (cat === 'frame') {
+                thumbHtml = `<div class="frame-${item.id}" style="width:92%; height:56px; border-radius:10px; border:2px solid #cbd5e1; display:flex; align-items:center; justify-content:center; font-size:20px;">${item.icon}</div>`;
             }
-            this._renderBgShopGrid(container, pet, myLevel, activeStyle);
-        } else if (cat === 'frame') {
-            const currentFrame = pet.currentFrame || 'default_wood';
-            if (autoBtn) {
-                autoBtn.style.display = 'inline-flex';
-                autoBtn.disabled = currentFrame === 'default_wood';
-                autoBtn.textContent = currentFrame === 'default_wood' ? '✓ 当前为原木基础框' : '🪵 恢复原木基础框';
+
+            const setObj = (window.OUTFIT_SETS_CATALOG || []).find(s => s.id === item.themeSet);
+            const setTag = setObj ? `<span style="font-size:10px; font-weight:800; color:${setObj.color};">${setObj.icon} ${setObj.name}</span>` : '';
+
+            let actionBtn = '';
+            if (isOwned) {
+                actionBtn = `<span style="font-size:11px; font-weight:800; color:${isPreviewing ? '#D97706' : '#059669'};">${isEquipped ? '✓ 佩戴中' : (isPreviewing ? '👁️ 预览中' : '已拥有')}</span>`;
+            } else if (item.unlockType === 'milestone') {
+                actionBtn = `<span style="font-size:10px; font-weight:800; color:#7C3AED;">🔒 ${item.milestoneDesc}</span>`;
+            } else if (levelLocked) {
+                actionBtn = `<span style="font-size:11px; font-weight:800; color:#64748B;">🔒 需 Lv.${reqLv}</span>`;
+            } else if (speciesMismatch) {
+                actionBtn = `<span style="font-size:10px; font-weight:800; color:#64748B;">仅限对应御三家</span>`;
+            } else {
+                actionBtn = `<button type="button" class="btn-dock highlight" style="font-size:11px; padding:4px 10px;" onclick="event.stopPropagation(); window.studentApp.buyWardrobeItem('${cat}', '${item.id}')">💰 ${item.price}</button>`;
             }
-            this._renderFrameShopGrid(container, pet, myLevel, activeStyle);
+
+            return `
+                <div class="wardrobe-card ${isEquipped ? 'is-active' : ''} ${isPreviewing ? 'is-previewing' : ''}" onclick="window.studentApp.previewWardrobeItem('${cat}', '${item.id}')">
+                    <div class="wardrobe-thumb">${thumbHtml}</div>
+                    <div class="wardrobe-card-title">${item.name}</div>
+                    <div class="wardrobe-card-desc">${item.desc || ''}</div>
+                    <div class="wardrobe-card-footer">
+                        ${setTag}
+                        ${actionBtn}
+                    </div>
+                </div>
+            `;
+        }).join('');
+
+        let faceHtml = '';
+        if (cat === 'palette' && !isStarter) {
+            faceHtml = this._renderFaceSubSection();
+        }
+        container.innerHTML = `${extraHtml}<div class="wardrobe-grid">${cardsHtml}</div>${faceHtml}`;
+    }
+
+    _renderFaceSubSection() {
+        const faces = window.FACES_CATALOG || {};
+        const accs = this.wardrobeDraft?.accessories || [];
+        const curEye = accs.find(a => a.startsWith('face_eye_')) || 'face_eye_round';
+        const curMouth = accs.find(a => a.startsWith('face_mouth_')) || 'face_mouth_cat';
+        const curCheek = accs.find(a => a.startsWith('face_cheek_')) || 'face_cheek_peach';
+        const renderGroup = (title, prefix, items, cur) => `
+            <div class="face-section-title" style="margin-top:12px;">${title}</div>
+            <div style="display:flex; flex-wrap:wrap; gap:6px;">
+                ${(items || []).map(it => `
+                    <button type="button" class="bg-filter-btn ${cur === it.id ? 'active' : ''}" onclick="window.studentApp.selectWardrobeFacePart('${prefix}', '${it.id}')">${it.icon} ${it.name}</button>
+                `).join('')}
+            </div>
+        `;
+        return `<div style="margin-top:14px; padding-top:12px; border-top:2px dashed #E2E8F0;">
+            <div style="font-weight:800; font-size:13px; color:#334155;">😊 经典物种五官捏脸（免费）</div>
+            ${renderGroup('眼神', 'face_eye_', faces.eyes, curEye)}
+            ${renderGroup('嘴型', 'face_mouth_', faces.mouth, curMouth)}
+            ${renderGroup('腮红面纹', 'face_cheek_', faces.cheeks, curCheek)}
+        </div>`;
+    }
+
+    selectWardrobeFacePart(prefix, partId) {
+        if (!this.wardrobeDraft) return;
+        this.wardrobeDraft.accessories = (this.wardrobeDraft.accessories || []).filter(a => !a.startsWith(prefix));
+        this.wardrobeDraft.accessories.push(partId);
+        this.renderBackgroundShop();
+    }
+
+    _renderYardDecorGrid(container, pet, activeStyle) {
+        const unlocked = pet.unlockedYardDecor || ['decor_left_plant'];
+        const dYard = this.wardrobeDraft?.yardDecor || {};
+        const list = (window.YARD_DECOR_CATALOG || []).filter(item => activeStyle === 'all' || !item.style || item.style === activeStyle);
+
+        container.innerHTML = `<div class="wardrobe-grid">${list.map(item => {
+            const isOwned = item.price === 0 || unlocked.includes(item.id);
+            const isPreviewing = dYard[item.slot] === item.id;
+            const isEquipped = pet.yardDecor?.[item.slot] === item.id;
+            const setObj = (window.OUTFIT_SETS_CATALOG || []).find(s => s.id === item.themeSet);
+            const actionBtn = isOwned
+                ? `<span style="font-size:11px; font-weight:800; color:${isPreviewing ? '#D97706' : '#059669'};">${isEquipped ? '✓ 摆放中' : (isPreviewing ? '👁️ 预览中' : '已拥有')}</span>`
+                : `<button type="button" class="btn-dock highlight" style="font-size:11px; padding:4px 10px;" onclick="event.stopPropagation(); window.studentApp.buyWardrobeItem('yardDecor', '${item.id}')">💰 ${item.price}</button>`;
+            return `
+                <div class="wardrobe-card ${isEquipped ? 'is-active' : ''} ${isPreviewing ? 'is-previewing' : ''}" onclick="window.studentApp.previewWardrobeItem('yardDecor', '${item.id}')">
+                    <div class="wardrobe-thumb"><span style="font-size:32px;">${item.icon}</span></div>
+                    <div class="wardrobe-card-title">${item.name}</div>
+                    <div style="font-size:10px; font-weight:800; color:#6366F1;">[${item.slotLabel}]</div>
+                    <div class="wardrobe-card-desc">${item.desc}</div>
+                    <div class="wardrobe-card-footer">
+                        <span style="font-size:10px; font-weight:800; color:${setObj?.color || '#64748B'};">${setObj ? `${setObj.icon} ${setObj.name}` : ''}</span>
+                        ${actionBtn}
+                    </div>
+                </div>
+            `;
+        }).join('')}</div>`;
+    }
+
+    _renderGachaPanel(container, pet) {
+        const cfg = window.GACHA_CONFIG || { cost: 8, dailyLimit: 5, duplicateRefundCoins: 4, duplicateShards: 1, normalExchangeShards: 4, normalMaxPrice: 20, themeSkinExchangeShards: 8 };
+        const today = new Date().toISOString().slice(0, 10);
+        const usedToday = pet.dailyGachaDate === today ? (Number(pet.dailyGachaCount) || 0) : 0;
+        const remain = Math.max(0, cfg.dailyLimit - usedToday);
+        const shards = Number(pet.gachaShards) || 0;
+        const tickets = Number(pet.gachaTickets) || 0;
+        const canDraw = tickets > 0 || remain > 0;
+        const drawBtnText = tickets > 0 ? `🎟️ 免费开启盲盒 (余${tickets}张)` : `🎲 开启盲盒 (${cfg.cost}💰)`;
+
+        const resultBanner = this.lastGachaResult
+            ? `<div class="gacha-result-banner">${this.lastGachaResult}</div>`
+            : '';
+
+        const exchangeItems = [];
+        const addEx = (cat, catalog, unlocked, need) => {
+            (catalog || []).forEach(it => {
+                if (it.price > 0 && it.unlockType !== 'milestone' && (cat === 'themeSkin' || it.price <= cfg.normalMaxPrice)) {
+                    const owned = (unlocked || []).includes(it.id);
+                    if (!owned) exchangeItems.push({ cat, item: it, need });
+                }
+            });
+        };
+        addEx('themeSkin', window.THEME_SKINS_CATALOG, pet.unlockedThemeSkins, cfg.themeSkinExchangeShards);
+        addEx('base', window.BASES_CATALOG, pet.unlockedBases, cfg.normalExchangeShards);
+        addEx('floater', window.FLOATERS_CATALOG, pet.unlockedFloaters, cfg.normalExchangeShards);
+        addEx('aura', window.AURAS_CATALOG, pet.unlockedAuras, cfg.normalExchangeShards);
+        addEx('palette', window.PALETTES_CATALOG, pet.unlockedPalettes, cfg.normalExchangeShards);
+        addEx('yardDecor', window.YARD_DECOR_CATALOG, pet.unlockedYardDecor, cfg.normalExchangeShards);
+
+        container.innerHTML = `
+            <div class="gacha-hero-box">
+                <div style="flex:1; min-width:220px;">
+                    <div style="font-size:18px; font-weight:900; color:#1E1B4B;">🎁 潮玩盲盒扭蛋机</div>
+                    <div style="font-size:12px; color:#475569; margin-top:4px; line-height:1.55;">
+                        每次仅需 <strong>${cfg.cost} 课堂币</strong>（今日付费剩余 <strong>${remain}/${cfg.dailyLimit}</strong> 次，宠物每升 1 级送 <strong>1 张免费券</strong>！）<br>
+                        随机开出底座、随从、光效、异色、庭院摆件，更有机会直出 <strong>35币御三家限定手办皮肤</strong>！<br>
+                        抽到重复款式自动返还 <strong>+${cfg.duplicateRefundCoins} 课堂币</strong> 并赠送 <strong>+${cfg.duplicateShards} 幸运碎片</strong>！
+                    </div>
+                </div>
+                <div style="display:flex; flex-direction:column; align-items:flex-end; gap:6px;">
+                    <div style="font-size:13px; font-weight:800; color:#7C3AED;">🎟️ 免费券 ${tickets} 张 · 🧩 碎片 ${shards}</div>
+                    <button type="button" class="btn-dock highlight" style="padding:10px 20px; font-size:14px;" ${!canDraw ? 'disabled' : ''} onclick="window.studentApp.drawGachaBox()">
+                        ${drawBtnText}
+                    </button>
+                </div>
+            </div>
+            ${resultBanner}
+            <div style="font-weight:800; font-size:13px; color:#334155; margin-bottom:8px;">🧩 幸运碎片保底兑换（${cfg.normalExchangeShards}碎片换常规款 / ${cfg.themeSkinExchangeShards}碎片换限定3D皮肤）</div>
+            <div class="wardrobe-grid">
+                ${exchangeItems.length > 0 ? exchangeItems.map(({ cat, item, need }) => {
+                    let thumb = `<span style="font-size:28px;">${item.icon || '🎁'}</span>`;
+                    if (cat === 'palette' || item.swatch) {
+                        thumb = `<div style="width:44px; height:44px; border-radius:50%; background:${item.swatch || '#ff9800'}; border:3px solid #fff; box-shadow:0 3px 10px rgba(0,0,0,0.18);"></div>`;
+                    } else if (item.imgUrl) {
+                        thumb = `<img src="${item.imgUrl}" alt="${item.name}">`;
+                    }
+                    return `
+                    <div class="wardrobe-card">
+                        <div class="wardrobe-thumb">${thumb}</div>
+                        <div class="wardrobe-card-title">${item.name}</div>
+                        <div class="wardrobe-card-footer">
+                            <span style="font-size:11px; color:#64748B;">原价 ${item.price}💰</span>
+                            <button type="button" class="btn-dock ${shards >= need ? 'highlight' : ''}" style="font-size:11px; padding:4px 10px;" ${shards < need ? 'disabled' : ''} onclick="window.studentApp.exchangeGachaItem('${cat}', '${item.id}')">🧩 ${need} 兑换</button>
+                        </div>
+                    </div>
+                `;
+                }).join('') : '<div style="grid-column:1/-1; text-align:center; padding:24px; color:#059669; font-weight:800;">🎉 盲盒池所有可兑换装扮已全部集齐！</div>'}
+            </div>
+        `;
+    }
+
+    previewWardrobeItem(cat, itemId) {
+        if (!this.wardrobeDraft) return;
+        if (cat === 'yardDecor') {
+            const item = (window.YARD_DECOR_CATALOG || []).find(x => x.id === itemId);
+            if (!item) return;
+            const cur = this.wardrobeDraft.yardDecor[item.slot];
+            this.wardrobeDraft.yardDecor[item.slot] = cur === itemId ? (item.slot === 'left' ? 'decor_left_plant' : null) : itemId;
         } else {
-            const currentTitle = pet.currentTitle || null;
-            if (autoBtn) {
-                autoBtn.style.display = 'inline-flex';
-                autoBtn.disabled = !currentTitle;
-                autoBtn.textContent = currentTitle ? '🏷️ 卸下当前称号' : '✓ 当前未佩戴称号';
+            const meta = this.getWardrobeCategoryMeta(cat);
+            if (!meta) return;
+            this.wardrobeDraft[meta.draftKey] = (this.wardrobeDraft[meta.draftKey] === itemId && meta.noneId !== itemId)
+                ? meta.noneId
+                : itemId;
+        }
+        this.renderBackgroundShop();
+    }
+
+    async buyWardrobeItem(category, itemId) {
+        try {
+            const res = await fetch('/api/student/wardrobe/buy', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ category, itemId })
+            });
+            const data = await res.json();
+            if (data.success && data.student) {
+                this.student = data.student;
+                if (category === 'yardDecor') {
+                    const item = (window.YARD_DECOR_CATALOG || []).find(x => x.id === itemId);
+                    if (item && this.wardrobeDraft?.yardDecor) this.wardrobeDraft.yardDecor[item.slot] = itemId;
+                } else {
+                    const meta = this.getWardrobeCategoryMeta(category);
+                    if (meta && this.wardrobeDraft) this.wardrobeDraft[meta.draftKey] = itemId;
+                }
+                this.playAudioReward();
+                this.updateUi();
+                this.renderBackgroundShop();
+                if (data.firstSetBonusCoins > 0) {
+                    this.triggerBubble(`🎉 首次激活主题套装！获赠 +${data.firstSetBonusCoins} 课堂币！`);
+                }
+            } else {
+                alert(data.message || '购买失败');
             }
-            this._renderTitleShopGrid(container, pet, myLevel, activeStyle);
+        } catch (e) {
+            console.error('购买装扮失败', e);
         }
     }
 
-    _renderBgShopGrid(container, pet, myLevel, activeStyle) {
-        const unlocked = Array.isArray(pet.unlockedBackgrounds) ? pet.unlockedBackgrounds : ['sunny_courtyard'];
-        const currentBg = pet.currentBackground || null;
-        const list = (window.BACKGROUNDS_CATALOG || []).filter(bg => activeStyle === 'all' || bg.style === activeStyle);
-
-        container.innerHTML = list.map(bg => {
-            const isUnlocked = bg.price === 0 || unlocked.includes(bg.id);
-            const isCurrent = currentBg === bg.id;
-            const reqLv = Number(bg.reqLevel) || 1;
-            const levelLocked = reqLv > 1 && reqLv > myLevel;
-            const [btnText, btnAction, disabledAttr] = isCurrent
-                ? ['✓ 使用中', '', 'disabled']
-                : isUnlocked
-                    ? ['换上背景', `window.studentApp.equipBackground('${bg.id}')`, '']
-                    : levelLocked
-                        ? [`🔒 Lv.${bg.reqLevel}`, '', 'disabled']
-                        : [`💰 ${bg.price}`, `window.studentApp.buyBackground('${bg.id}')`, ''];
-
-            return `
-                <div class="bg-shop-card ${isCurrent ? 'is-active' : ''}">
-                    <div class="bg-preview-thumb" style="background-image: url('${bg.bgUrl}');">
-                        <span class="bg-style-pill ${bg.style}">${bg.styleLabel}</span>
-                        ${bg.tag ? `<span class="bg-tag-pill">${bg.tag}</span>` : ''}
-                    </div>
-                    <div class="bg-card-body">
-                        <div class="bg-card-title">${bg.icon} ${bg.name}</div>
-                        <div class="bg-card-desc">${bg.desc}</div>
-                        <div class="bg-card-footer">
-                            <span style="font-size:11px; color:var(--ink-muted); font-weight:700;">
-                                ${isUnlocked ? '已拥有' : `需 Lv.${bg.reqLevel || 1}`}
-                            </span>
-                            <button class="btn-dock ${isUnlocked && !isCurrent ? 'highlight' : ''}" style="font-size:12px; padding:6px 14px;" ${disabledAttr} onclick="${btnAction}">
-                                ${btnText}
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            `;
-        }).join('');
+    async applyWardrobeDraft() {
+        const unowned = this.getDraftUnownedItems();
+        if (unowned.length > 0) {
+            alert(`试穿中的「${unowned.join('、')}」尚未解锁，请先购买或点击取消试穿后再保存穿戴！`);
+            return;
+        }
+        try {
+            const res = await fetch('/api/student/wardrobe/equip', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(this.wardrobeDraft || {})
+            });
+            const data = await res.json();
+            if (data.success && data.student) {
+                this.student = data.student;
+                this.playAudioReward();
+                this.updateUi();
+                this.closeModal('modal-bg-shop');
+                this.triggerPetJump();
+                this.triggerBubble(data.firstSetBonusCoins > 0
+                    ? `🎉 首次激活主题套装获赠 +${data.firstSetBonusCoins} 币！大屏同步更新！`
+                    : '✨ 新穿搭已保存，全班大屏同步更新啦！');
+            } else {
+                alert(data.message || '保存穿搭失败');
+            }
+        } catch (e) {
+            console.error('保存穿搭失败', e);
+        }
     }
 
-    _renderFrameShopGrid(container, pet, myLevel, activeStyle) {
-        const unlocked = Array.isArray(pet.unlockedFrames) ? pet.unlockedFrames : ['default_wood'];
-        const current = pet.currentFrame || 'default_wood';
-        const list = (window.FRAMES_CATALOG || []).filter(f => activeStyle === 'all' || f.style === activeStyle);
-
-        container.innerHTML = list.map(f => {
-            const isUnlocked = f.price === 0 || unlocked.includes(f.id);
-            const isCurrent = current === f.id;
-            const reqLv = Number(f.reqLevel) || 1;
-            const levelLocked = reqLv > 1 && reqLv > myLevel;
-            const [btnText, btnAction, disabledAttr] = isCurrent
-                ? ['✓ 佩戴中', '', 'disabled']
-                : isUnlocked
-                    ? ['换上边框', `window.studentApp.equipCosmetic('frame', '${f.id}')`, '']
-                    : levelLocked
-                        ? [`🔒 Lv.${f.reqLevel}`, '', 'disabled']
-                        : [`💰 ${f.price}`, `window.studentApp.buyCosmetic('frame', '${f.id}')`, ''];
-
-            return `
-                <div class="bg-shop-card ${isCurrent ? 'is-active' : ''}">
-                    <div class="frame-preview-box frame-${f.id}">
-                        <span class="bg-style-pill ${f.style}">${f.styleLabel}</span>
-                        ${f.tag ? `<span class="bg-tag-pill">${f.tag}</span>` : ''}
-                        <div style="font-size:26px;">${f.icon}</div>
-                        <div class="card-name" style="font-size:12px; font-weight:800;">${this.student.displayName}</div>
-                    </div>
-                    <div class="bg-card-body">
-                        <div class="bg-card-title">${f.icon} ${f.name}</div>
-                        <div class="bg-card-desc">${f.desc}</div>
-                        <div class="bg-card-footer">
-                            <span style="font-size:11px; color:var(--ink-muted); font-weight:700;">
-                                ${isUnlocked ? '已拥有' : `需 Lv.${f.reqLevel || 1}`}
-                            </span>
-                            <button class="btn-dock ${isUnlocked && !isCurrent ? 'highlight' : ''}" style="font-size:12px; padding:6px 14px;" ${disabledAttr} onclick="${btnAction}">
-                                ${btnText}
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            `;
-        }).join('');
+    async handlePresetSlot(slotIndex, action) {
+        try {
+            const res = await fetch('/api/student/wardrobe/preset', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ slotIndex, action, snapshot: this.wardrobeDraft })
+            });
+            const data = await res.json();
+            if (data.success && data.student) {
+                this.student = data.student;
+                if (action === 'apply') {
+                    this.resetWardrobeDraft();
+                    this.playAudioReward();
+                } else {
+                    this.renderWardrobePresets();
+                }
+                this.updateUi();
+            } else {
+                alert(data.message || '方案操作失败');
+            }
+        } catch (e) {
+            console.error('穿搭方案操作失败', e);
+        }
     }
 
-    _renderTitleShopGrid(container, pet, myLevel, activeStyle) {
-        const unlocked = Array.isArray(pet.unlockedTitles) ? pet.unlockedTitles : ['classroom_rookie'];
-        const current = pet.currentTitle || null;
-        const list = (window.TITLES_CATALOG || []).filter(t => activeStyle === 'all' || t.style === activeStyle);
+    async drawGachaBox() {
+        try {
+            const res = await fetch('/api/student/gacha/draw', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
+            const data = await res.json();
+            if (data.success && data.student) {
+                this.student = data.student;
+                const prefix = data.usedTicket ? '🎟️ 使用免费盲盒券！' : '🎲 ';
+                this.lastGachaResult = data.isDuplicate
+                    ? `${prefix}抽到重复「${data.reward.icon} ${data.reward.name}」，自动返还 +${data.refundCoins}💰 并获得 +${data.shardsGained}🧩 幸运碎片！`
+                    : `${prefix}欧气爆棚！解锁全新装扮「${data.reward.icon} ${data.reward.name}」！`;
+                this.playAudioReward();
+                this.updateUi();
+                this.renderBackgroundShop();
+            } else {
+                alert(data.message || '开启盲盒失败');
+            }
+        } catch (e) {
+            console.error('盲盒抽卡失败', e);
+        }
+    }
 
-        container.innerHTML = list.map(t => {
-            const isUnlocked = t.price === 0 || unlocked.includes(t.id);
-            const isCurrent = current === t.id;
-            const reqLv = Number(t.reqLevel) || 1;
-            const levelLocked = reqLv > 1 && reqLv > myLevel;
-            const [btnText, btnAction, disabledAttr] = isCurrent
-                ? ['✓ 佩戴中', '', 'disabled']
-                : isUnlocked
-                    ? ['佩戴称号', `window.studentApp.equipCosmetic('title', '${t.id}')`, '']
-                    : levelLocked
-                        ? [`🔒 Lv.${t.reqLevel}`, '', 'disabled']
-                        : [`💰 ${t.price}`, `window.studentApp.buyCosmetic('title', '${t.id}')`, ''];
+    async exchangeGachaItem(category, itemId) {
+        try {
+            const res = await fetch('/api/student/gacha/exchange', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ category, itemId })
+            });
+            const data = await res.json();
+            if (data.success && data.student) {
+                this.student = data.student;
+                this.lastGachaResult = '🧩 幸运碎片兑换成功！快去对应分类试穿佩戴吧~';
+                this.playAudioReward();
+                this.updateUi();
+                this.renderBackgroundShop();
+            } else {
+                alert(data.message || '碎片兑换失败');
+            }
+        } catch (e) {
+            console.error('碎片兑换失败', e);
+        }
+    }
 
-            return `
-                <div class="bg-shop-card ${isCurrent ? 'is-active' : ''}">
-                    <div class="title-preview-box">
-                        <span class="bg-style-pill ${t.style}">${t.styleLabel}</span>
-                        <span class="title-badge ${t.style}" style="font-size:13px; padding:5px 14px;">${t.icon} ${t.name}</span>
-                    </div>
-                    <div class="bg-card-body">
-                        <div class="bg-card-title">${t.icon} ${t.name}</div>
-                        <div class="bg-card-desc">${t.desc}</div>
-                        <div class="bg-card-footer">
-                            <span style="font-size:11px; color:var(--ink-muted); font-weight:700;">
-                                ${isUnlocked ? '已拥有' : `需 Lv.${t.reqLevel || 1}`}
-                            </span>
-                            <button class="btn-dock ${isUnlocked && !isCurrent ? 'highlight' : ''}" style="font-size:12px; padding:6px 14px;" ${disabledAttr} onclick="${btnAction}">
-                                ${btnText}
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            `;
-        }).join('');
+    async praiseNeighborStyle(targetStudentId) {
+        if (!this.canTriggerAction()) return;
+        this.startActionCooldown(2000);
+        try {
+            const res = await fetch('/api/student/visit-interact', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ targetStudentId, actionType: 'praise_style' })
+            });
+            const data = await res.json();
+            if (data.success) {
+                this.playAudioReward();
+                alert(data.message);
+            } else {
+                alert(data.message || '夸赞失败');
+            }
+        } catch (e) {
+            console.error('夸夸穿搭失败', e);
+        }
+    }
+
+    openRulesModal(guideKey = 'score') {
+        this.switchRulesPoster(guideKey);
+        this.openModal('modal-rules');
+    }
+
+    switchRulesPoster(guideKey = 'score') {
+        const map = {
+            score: '/shared/assets/score_rules_poster.png',
+            wardrobe: '/shared/assets/guides/guide_01_wardrobe.png',
+            sets: '/shared/assets/guides/guide_02_sets_gacha.png',
+            yard: '/shared/assets/guides/guide_03_yard_social.png'
+        };
+        const img = document.getElementById('student-rules-poster-img');
+        if (img) img.src = map[guideKey] || map.score;
+        document.querySelectorAll('#student-rules-tabs .shop-cat-tab').forEach(btn => {
+            btn.classList.toggle('active', btn.dataset.guide === guideKey);
+        });
     }
 
     async equipCosmetic(type, itemId) {
@@ -2072,18 +2537,23 @@ class StudentApp {
                 html += `
                     <div class="plaza-card frame-${frameId}">
                         <div class="plaza-pet-box" style="background-image: linear-gradient(rgba(255,255,255,0.16), rgba(255,255,255,0.16)), url('${sceneInfo.bgUrl}'); background-size: cover; background-position: center; border-radius: 14px;">
-                            ${window.PetRenderer.renderSvg(pet.currentSkin, pet.accessories, pet.colorHue, 100, { level: pet.level || 1 })}
+                            ${window.PetRenderer.renderSvg(pet.currentSkin, pet.accessories, pet.colorHue, 100, this.getPetRenderOptions(pet, { level: pet.level || 1 }))}
                         </div>
                         <div class="plaza-card-name" style="font-weight:800; font-size:15px;">${c.displayName}</div>
-                        <div style="display:flex; flex-wrap:wrap; justify-content:center; gap:4px;">${rankHtml}${titleHtml}</div>
+                        <div style="display:flex; flex-wrap:wrap; justify-content:center; gap:4px;">${rankHtml}${titleHtml}${c.activeSet ? `<span class="set-bonus-badge" style="background:${c.activeSet.bg}; color:${c.activeSet.color};">${c.activeSet.icon} ${c.activeSet.badgeText}</span>` : ''}</div>
                         ${ribbonsHtml}
                         <div style="font-size:12px; color:var(--ink-sub);">
                             ${skinCfg.icon} ${skinCfg.name} · <strong>Lv.${pet.level || 1}</strong>
                         </div>
                         <div style="font-size:11px; color:var(--ink-muted);">${sceneInfo.icon} ${sceneInfo.sceneName} · 饱腹度 ${pet.fullness ?? 80}%</div>
-                        <button class="btn-visit" style="margin-top:6px; width:100%;" onclick="window.studentApp.enterVisitMode(${c.id})">
-                            🏡 去TA家小窝串门
-                        </button>
+                        <div style="display:flex; gap:6px; width:100%; margin-top:6px;">
+                            <button class="btn-visit" style="flex:1;" onclick="window.studentApp.enterVisitMode(${c.id})">
+                                🏡 串门
+                            </button>
+                            <button class="btn-visit" style="background:#FEF3C7; color:#92400E; border-color:#F59E0B;" onclick="window.studentApp.praiseNeighborStyle(${c.id})" title="免费夸赞TA的穿搭，对方+2币">
+                                ✨ 夸夸
+                            </button>
+                        </div>
                     </div>
                 `;
             });
@@ -2150,6 +2620,12 @@ class StudentApp {
                     hostWrap.classList.remove('is-jumping');
                     visitorWrap.classList.remove('is-jumping');
                 }, 900);
+            } else if (actionType === 'praise_style') {
+                this.updateUi();
+                hostWrap.classList.add('is-jumping');
+                this.triggerBubble(data.message || '✨ 夸夸穿搭成功！对方获得 +2 课堂币');
+                this.playAudioReward();
+                setTimeout(() => hostWrap.classList.remove('is-jumping'), 900);
             } else {
                 // 投喂爱心零食
                 this.launchFoodProjectile('🎁', () => {
@@ -2474,7 +2950,7 @@ class StudentApp {
                         <div class="lb-row frame-${frameId} ${topClass}">
                             <div class="lb-rank-num">${row.rank <= 3 ? ['🥇', '🥈', '🥉'][row.rank - 1] : row.rank}</div>
                             <div class="lb-avatar-mini" style="background-image: url('${scene.bgUrl}');">
-                                ${window.PetRenderer.renderSvg(pet.currentSkin, pet.accessories, pet.colorHue, 40, { level: pet.level || 1 })}
+                                ${window.PetRenderer.renderSvg(pet.currentSkin, pet.accessories, pet.colorHue, 40, this.getPetRenderOptions(pet, { level: pet.level || 1 }))}
                             </div>
                             <div class="lb-info">
                                 <div class="lb-name-line">

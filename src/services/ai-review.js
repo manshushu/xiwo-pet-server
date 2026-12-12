@@ -75,9 +75,9 @@ class AiReviewService {
             }
         }
 
-        // 3. 配件合理性检测
+        // 3. 配件合理性检测（排除 face_* 五官捏脸部件）
         const accessories = (outfitData && outfitData.components && Array.isArray(outfitData.components.accessories))
-            ? outfitData.components.accessories
+            ? outfitData.components.accessories.filter(a => typeof a === 'string' && !a.startsWith('face_'))
             : [];
         if (accessories.length > 5) {
             return {

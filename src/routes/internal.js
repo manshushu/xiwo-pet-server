@@ -388,4 +388,41 @@ router.post('/homework-status', (req, res) => {
     });
 });
 
+// 联动切换当前上课班级（仅允许本机回环调用）
+router.post('/switch-class', (req, res) => {
+    const rawName = String(req.body?.className || '').trim();
+    const source = String(req.body?.source || 'homework_platform').trim();
+    if (!rawName) {
+        return res.status(400).json({ success: false, message: '缺少有效班级名称 className' });
+    }
+
+    const available = dataStore.getAvailableClasses();
+    const matched = available.find(c => normalizeClassName(c) === normalizeClassName(rawName));
+    const targetName = matched || rawName;
+
+    const currentClassName = dataStore.getConfig().className;
+    if (normalizeClassName(targetName) === normalizeClassName(currentClassName)) {
+        return res.json({
+            success: true,
+            switched: false,
+            reason: 'already_current',
+            className: currentClassName
+        });
+    }
+
+    const result = dataStore.switchClass(targetName);
+    if (!result) {
+        return res.status(400).json({ success: false, message: '切换班级失败' });
+    }
+
+    broadcaster.broadcastClassState();
+    return res.json({
+        success: true,
+        switched: true,
+        source,
+        className: result.className,
+        studentCount: result.studentCount
+    });
+});
+
 module.exports = router;

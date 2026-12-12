@@ -2,6 +2,8 @@ const express = require('express');
 const router = express.Router();
 const bcrypt = require('bcryptjs');
 const dataStore = require('../services/data-store');
+const broadcaster = require('../ws/broadcaster');
+const pwdResetQueue = require('../services/pwd-reset-queue');
 const {
     MAX_LOGIN_FAILURES,
     getClientIp,
@@ -110,6 +112,7 @@ router.post('/student/login', (req, res) => {
     }
 
     clearLoginFailure(clientIp, username);
+    dataStore.recordStudentSeat(student.id, { ip: clientIp, deviceId });
     const mustChangePassword = isDefaultStudentPassword(student, defaultPwd);
 
     req.session.role = 'student';
@@ -219,6 +222,7 @@ router.post('/student/change-password', (req, res) => {
     student.passwordHash = bcrypt.hashSync(pwdCheck.password, 8);
     req.session.mustChangePassword = false;
     dataStore.saveStudents();
+    dataStore.recordStudentSeat(student.id, { ip: clientIp, deviceId });
     dataStore.addLog(
         'pwd_change',
         `学生自行修改了登录密码（IP: ${clientIp || '未知'}）`,
@@ -229,6 +233,123 @@ router.post('/student/change-password', (req, res) => {
     );
 
     return res.json({ success: true, mustChangePassword: false, message: '密码修改成功' });
+});
+
+// 学生申请密码重置
+router.post('/student/reset-request', (req, res) => {
+    const { username } = req.body || {};
+    if (!username) {
+        return res.status(400).json({ success: false, message: '请先选择你的姓名/学号' });
+    }
+
+    const student = dataStore.getStudentByUsername(username);
+    if (!student) {
+        return res.status(404).json({ success: false, message: '未找到该账号，请确认姓名/学号' });
+    }
+    if (student.status === 'frozen') {
+        return res.status(403).json({ success: false, message: '该账号今日已被暂停使用，请联系任课教师' });
+    }
+
+    const defaultPwd = dataStore.getConfig().defaultStudentPassword || '123';
+    if (isDefaultStudentPassword(student, defaultPwd)) {
+        return res.status(400).json({
+            success: false,
+            isDefaultPassword: true,
+            defaultPassword: defaultPwd,
+            message: `你还没改过密码，请直接用初始密码 ${defaultPwd} 登录`
+        });
+    }
+
+    const clientIp = getClientIp(req);
+    const deviceId = getClientDeviceId(req);
+    const result = pwdResetQueue.submitRequest(student, { ip: clientIp, deviceId });
+    if (!result.ok) {
+        return res.status(400).json({ success: false, message: result.message || '提交申请失败' });
+    }
+
+    broadcaster.broadcastToTeachers('pwd_reset_queue_update', pwdResetQueue.getPendingList());
+    return res.json({
+        success: true,
+        alreadyPending: result.alreadyPending,
+        message: result.alreadyPending
+            ? '已提交过重置申请，请等待老师在控制台批准'
+            : '已向老师发送重置申请，请稍候，老师批准后本页会自动弹出设密窗口'
+    });
+});
+
+// 学生查询密码重置审批状态
+router.get('/student/reset-status', (req, res) => {
+    const username = req.query.username ? String(req.query.username).trim() : '';
+    if (!username) {
+        return res.json({ success: true, status: 'none' });
+    }
+    const student = dataStore.getStudentByUsername(username);
+    if (!student) {
+        return res.json({ success: true, status: 'none' });
+    }
+    const clientIp = getClientIp(req);
+    const deviceId = getClientDeviceId(req);
+    const statusInfo = pwdResetQueue.getStatusForStudent(student, { ip: clientIp, deviceId });
+    return res.json({
+        success: true,
+        ...statusInfo
+    });
+});
+
+// 学生在老师批准后直接设置新密码并登录
+router.post('/student/complete-reset', (req, res) => {
+    const { username, resetToken, newPassword } = req.body || {};
+    if (!username || !resetToken || !newPassword) {
+        return res.status(400).json({ success: false, message: '请完整填写新密码' });
+    }
+
+    const student = dataStore.getStudentByUsername(username);
+    if (!student) {
+        return res.status(404).json({ success: false, message: '未找到该学生账号' });
+    }
+    if (student.status === 'frozen') {
+        return res.status(403).json({ success: false, message: '该账号今日已被暂停使用，请联系任课教师' });
+    }
+
+    const defaultPwd = dataStore.getConfig().defaultStudentPassword || '123';
+    const pwdCheck = validateNewStudentPassword(newPassword, defaultPwd);
+    if (!pwdCheck.valid) {
+        return res.status(400).json({ success: false, message: pwdCheck.message });
+    }
+
+    const clientIp = getClientIp(req);
+    const deviceId = getClientDeviceId(req);
+    const tokenCheck = pwdResetQueue.consumeResetToken(student, resetToken, { ip: clientIp, deviceId });
+    if (!tokenCheck.valid) {
+        return res.status(400).json({ success: false, message: tokenCheck.message });
+    }
+
+    student.passwordHash = bcrypt.hashSync(pwdCheck.password, 8);
+    dataStore.saveStudents();
+    clearLoginFailure(clientIp, student.username);
+    dataStore.recordStudentSeat(student.id, { ip: clientIp, deviceId });
+
+    req.session.role = 'student';
+    req.session.studentId = student.id;
+    req.session.username = student.username;
+    req.session.displayName = student.displayName;
+    req.session.mustChangePassword = false;
+
+    dataStore.addLog(
+        'pwd_change',
+        `学生经老师批准重置后设置了新密码并登录（IP: ${clientIp || '未知'}）`,
+        student.id,
+        student.displayName,
+        student.displayName,
+        { ip: clientIp, deviceId }
+    );
+
+    return res.json({
+        success: true,
+        role: 'student',
+        mustChangePassword: false,
+        message: '新密码设置成功，正在进入庭院...'
+    });
 });
 
 // 退出登录

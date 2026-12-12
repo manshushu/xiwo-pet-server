@@ -148,14 +148,6 @@ function validateNewStudentPassword(newPassword, defaultPwd = '123') {
     if (pwd === String(defaultPwd || '123')) {
         return { valid: false, message: '新密码不能与初始密码相同' };
     }
-    // 禁止纯重复字符（如 1111、0000、aaaa）
-    if (/^(.)\1+$/.test(pwd)) {
-        return { valid: false, message: '新密码过于简单，不能全部为同一字符（如 1111、0000）' };
-    }
-    const weakList = ['1234', '12345', '123456', '12345678', '4321', '654321', '0123', 'abcd', 'password'];
-    if (weakList.includes(pwd.toLowerCase())) {
-        return { valid: false, message: '新密码过于简单，请换一个更安全的组合' };
-    }
     return { valid: true, password: pwd };
 }
 

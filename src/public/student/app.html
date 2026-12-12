@@ -44,7 +44,7 @@
 
         <div class="nav-actions">
             <button class="btn-nav" id="btn-daily-checkin" onclick="window.studentApp.handleDailyCheckin()">📅 签到(+10💰)</button>
-            <button class="btn-nav" onclick="window.studentApp.openModal('modal-rules')">📖 积分规则</button>
+            <button class="btn-nav" onclick="window.studentApp.openRulesModal('score')">📖 玩法规则</button>
             <button class="btn-nav" onclick="window.studentApp.openLogsModal()">📜 足迹</button>
             <button class="btn-nav" onclick="window.studentApp.openPasswordModal()">🔑 密码</button>
             <button class="btn-nav" onclick="window.studentApp.handleLogout()">🚪 退出</button>
@@ -63,6 +63,8 @@
         <div class="courtyard-frame" id="courtyard-frame">
             <!-- 场景背景图层（由物种自动匹配） -->
             <div class="courtyard-bg" id="courtyard-bg" onclick="window.studentApp.handleCourtyardGroundClick(event)"></div>
+            <!-- 庭院 3 槽位摆件图层 -->
+            <div class="yard-decor-layer" id="courtyard-decor-layer"></div>
 
             <!-- 顶部庭院铭牌与串门状态栏 -->
             <div class="courtyard-top-bar">
@@ -75,6 +77,7 @@
                 <div class="visit-banner-bar" id="visit-banner-bar" style="display:none;">
                     <span id="visit-host-label">串门中</span>
                     <button class="btn-visit-action" onclick="window.studentApp.handleVisitInteract('highfive')">🤝 贴贴</button>
+                    <button class="btn-visit-action praise" onclick="window.studentApp.handleVisitInteract('praise_style')">✨ 夸夸穿搭</button>
                     <button class="btn-visit-action treat" onclick="window.studentApp.handleVisitInteract('treat')">🎁 送零食(-3💰)</button>
                     <button class="btn-visit-back" onclick="window.studentApp.exitVisitMode()">↩ 回家</button>
                 </div>
@@ -122,7 +125,7 @@
                 <span>🦊</span> 物种
             </button>
             <button class="btn-dock" id="btn-action-bg" onclick="window.studentApp.openBackgroundShop()">
-                <span>🎨</span> 个性化
+                <span>🎨</span> 装扮
             </button>
             <button class="btn-dock highlight" id="btn-action-dex" onclick="window.studentApp.openDexModal()">
                 <span>🏆</span> 图鉴
@@ -259,31 +262,72 @@
         </div>
     </div>
 
-    <!-- 弹窗 3.5: 个性化装扮商店（庭院背景 / 名片边框 / 荣誉称号） -->
+    <!-- 弹窗 3.5: 统一潮玩装扮中心（左实景预览 + 右 10 大分类工作台） -->
     <div class="modal-overlay" id="modal-bg-shop">
-        <div class="modal-box" style="max-width: 920px;">
+        <div class="modal-box" style="max-width: 1080px; width: 95vw;">
             <div class="modal-header">
-                <span class="modal-title">🎨 个性化装扮商店</span>
-                <span class="food-coins-now" style="margin-left:auto; margin-right:12px;"><strong id="bg-modal-coins">60</strong> 💰</span>
+                <span class="modal-title">🎨 潮玩装扮中心</span>
+                <div style="margin-left:auto; margin-right:12px; display:flex; align-items:center; gap:10px;">
+                    <button type="button" class="btn-nav" style="padding:5px 10px; font-size:12px;" onclick="window.studentApp.openRulesModal('wardrobe')">📖 玩法图解</button>
+                    <span class="food-coins-now">🎟️ <strong id="bg-modal-tickets">0</strong> 券</span>
+                    <span class="food-coins-now">🧩 <strong id="bg-modal-shards">0</strong> 碎片</span>
+                    <span class="food-coins-now"><strong id="bg-modal-coins">60</strong> 💰</span>
+                </div>
                 <button class="modal-close" onclick="window.studentApp.closeModal('modal-bg-shop')">&times;</button>
             </div>
             <div class="modal-body">
-                <div class="shop-cat-tabs" id="shop-cat-tabs">
-                    <button class="shop-cat-tab active" data-cat="bg" onclick="window.studentApp.switchShopCategory('bg')">🏡 庭院背景</button>
-                    <button class="shop-cat-tab" data-cat="frame" onclick="window.studentApp.switchShopCategory('frame')">🖼️ 名片边框</button>
-                    <button class="shop-cat-tab" data-cat="title" onclick="window.studentApp.switchShopCategory('title')">🏷️ 荣誉称号</button>
-                </div>
-                <div class="bg-shop-toolbar">
-                    <div class="bg-filter-group" id="bg-filter-group">
-                        <button class="bg-filter-btn active" data-style="all" onclick="window.studentApp.filterBackgroundShop('all')">全部风格</button>
-                        <button class="bg-filter-btn" data-style="cozy" onclick="window.studentApp.filterBackgroundShop('cozy')">🌸 暖萌森友</button>
-                        <button class="bg-filter-btn" data-style="cyber" onclick="window.studentApp.filterBackgroundShop('cyber')">⚡ 酷炫电竞</button>
+                <div class="wardrobe-center-layout">
+                    <!-- 左侧：完整实景合成预览区 -->
+                    <div class="wardrobe-preview-pane">
+                        <div class="wardrobe-preview-card frame-default_wood" id="wardrobe-preview-card">
+                            <div class="wardrobe-preview-stage" id="wardrobe-preview-stage">
+                                <div class="yard-decor-layer" id="wardrobe-preview-decor"></div>
+                                <div class="wardrobe-preview-pet" id="wardrobe-preview-pet"></div>
+                            </div>
+                            <div class="wardrobe-preview-meta">
+                                <div class="wardrobe-preview-name" id="wardrobe-preview-name">01号 同学</div>
+                                <div class="wardrobe-preview-badges" id="wardrobe-preview-badges"></div>
+                            </div>
+                        </div>
+                        <div class="wardrobe-set-tip" id="wardrobe-set-tip">凑齐任意 3 件同主题装扮可激活大屏流光套装！</div>
+                        <div class="wardrobe-preview-notice" id="wardrobe-preview-notice" style="display:none;"></div>
+                        <div class="wardrobe-action-row">
+                            <button type="button" class="btn-dock highlight" id="btn-wardrobe-save" style="flex:1; justify-content:center;" onclick="window.studentApp.applyWardrobeDraft()">💾 一键穿戴</button>
+                            <button type="button" class="btn-dock" onclick="window.studentApp.resetWardrobeDraft()">🔄 还原</button>
+                        </div>
+                        <div class="wardrobe-presets-box">
+                            <div class="wardrobe-presets-title">✨ 我的穿搭方案（自动安全命名）</div>
+                            <div class="wardrobe-presets-row" id="wardrobe-presets-row"></div>
+                        </div>
                     </div>
-                    <button class="bg-auto-btn" id="btn-bg-reset-auto" onclick="window.studentApp.resetCurrentCategoryItem()">
-                        🐾 恢复跟随物种默认
-                    </button>
+
+                    <!-- 右侧：10大分类工作台 -->
+                    <div class="wardrobe-controls-pane">
+                        <div class="shop-cat-tabs wardrobe-tabs-wrap" id="shop-cat-tabs">
+                            <button class="shop-cat-tab active" data-cat="themeSkin" onclick="window.studentApp.switchShopCategory('themeSkin')">✨ 套装/皮肤</button>
+                            <button class="shop-cat-tab" data-cat="base" onclick="window.studentApp.switchShopCategory('base')">🏛️ 底座</button>
+                            <button class="shop-cat-tab" data-cat="floater" onclick="window.studentApp.switchShopCategory('floater')">🛸 随从</button>
+                            <button class="shop-cat-tab" data-cat="aura" onclick="window.studentApp.switchShopCategory('aura')">🌈 光效</button>
+                            <button class="shop-cat-tab" data-cat="palette" onclick="window.studentApp.switchShopCategory('palette')">🎨 异色</button>
+                            <button class="shop-cat-tab" data-cat="yardDecor" onclick="window.studentApp.switchShopCategory('yardDecor')">🛋️ 摆件</button>
+                            <button class="shop-cat-tab" data-cat="bg" onclick="window.studentApp.switchShopCategory('bg')">🏡 背景</button>
+                            <button class="shop-cat-tab" data-cat="frame" onclick="window.studentApp.switchShopCategory('frame')">🖼️ 边框</button>
+                            <button class="shop-cat-tab" data-cat="title" onclick="window.studentApp.switchShopCategory('title')">🏷️ 称号</button>
+                            <button class="shop-cat-tab" data-cat="gacha" onclick="window.studentApp.switchShopCategory('gacha')">🎁 盲盒</button>
+                        </div>
+                        <div class="bg-shop-toolbar" id="wardrobe-toolbar">
+                            <div class="bg-filter-group" id="bg-filter-group">
+                                <button class="bg-filter-btn active" data-style="all" onclick="window.studentApp.filterBackgroundShop('all')">全部风格</button>
+                                <button class="bg-filter-btn" data-style="cozy" onclick="window.studentApp.filterBackgroundShop('cozy')">🌸 暖萌森友</button>
+                                <button class="bg-filter-btn" data-style="cyber" onclick="window.studentApp.filterBackgroundShop('cyber')">⚡ 酷炫电竞</button>
+                            </div>
+                            <button class="bg-auto-btn" id="btn-bg-reset-auto" onclick="window.studentApp.resetCurrentCategoryItem()">
+                                🐾 恢复默认
+                            </button>
+                        </div>
+                        <div class="wardrobe-scroll-area" id="bg-shop-container"></div>
+                    </div>
                 </div>
-                <div class="bg-shop-grid" id="bg-shop-container"></div>
             </div>
         </div>
     </div>
@@ -300,7 +344,7 @@
                     检测到当前仍在使用初始密码（123），极易被其他同学登录并花掉课堂币。请先设置新的个人密码后再使用系统。
                 </div>
                 <input type="password" class="form-input" id="pwd-old" placeholder="当前原密码（初始密码为 123）">
-                <input type="password" class="form-input" id="pwd-new" placeholder="设置新密码 (至少4位，不能为123或1111)">
+                <input type="password" class="form-input" id="pwd-new" placeholder="设置新密码 (至少4位，不能为初始密码 123)">
                 <div id="pwd-feedback" style="font-size:13px; display:none;"></div>
                 <button class="btn-dock highlight" style="justify-content:center;" onclick="window.studentApp.submitChangePassword()">确认修改密码</button>
             </div>
@@ -399,15 +443,21 @@
         </div>
     </div>
 
-    <!-- 积分规则弹窗 -->
+    <!-- 玩法与积分规则海报弹窗 -->
     <div class="modal-overlay" id="modal-rules" onclick="if(event.target===this) window.studentApp.closeModal('modal-rules')">
-        <div class="modal-box" style="max-width: 1020px; width: 94vw;">
-            <div class="modal-header">
-                <span class="modal-title">📖 课堂作业与宠物积分规则</span>
+        <div class="modal-box" style="max-width: 1060px; width: 95vw;">
+            <div class="modal-header" style="flex-wrap:wrap; gap:10px;">
+                <span class="modal-title">📖 课堂积分与宠物玩法指南</span>
+                <div class="shop-cat-tabs" id="student-rules-tabs" style="margin:0 0 0 auto; border:none; padding:0;">
+                    <button type="button" class="shop-cat-tab active" data-guide="score" onclick="window.studentApp.switchRulesPoster('score')">💰 积分规则</button>
+                    <button type="button" class="shop-cat-tab" data-guide="wardrobe" onclick="window.studentApp.switchRulesPoster('wardrobe')">🎨 换装3步走</button>
+                    <button type="button" class="shop-cat-tab" data-guide="sets" onclick="window.studentApp.switchRulesPoster('sets')">🎁 套装与盲盒</button>
+                    <button type="button" class="shop-cat-tab" data-guide="yard" onclick="window.studentApp.switchRulesPoster('yard')">🏡 小窝与串门</button>
+                </div>
                 <button class="modal-close" onclick="window.studentApp.closeModal('modal-rules')">&times;</button>
             </div>
             <div class="modal-body" style="padding: 12px; text-align: center;">
-                <img src="/shared/assets/score_rules_poster.png" alt="课堂作业与宠物积分规则图" style="width: 100%; height: auto; border-radius: 12px; display: block;">
+                <img id="student-rules-poster-img" src="/shared/assets/score_rules_poster.png" alt="玩法规则海报" style="width: 100%; height: auto; border-radius: 12px; display: block;">
             </div>
         </div>
     </div>
