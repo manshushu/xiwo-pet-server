@@ -133,9 +133,9 @@ Object.assign(TeacherApp.prototype, {
         const countEl = document.getElementById('selected-students-count');
         const count = this.selectedStudentIds.size;
 
+        countEl.textContent = `已选 ${count} 人`;
         if (count > 0) {
             bar.classList.add('active');
-            countEl.textContent = `已选 ${count} 人`;
         } else {
             bar.classList.remove('active');
         }
