@@ -1,6 +1,8 @@
 const express = require('express');
 const http = require('http');
 const path = require('path');
+const fs = require('fs');
+const crypto = require('crypto');
 const session = require('express-session');
 const os = require('os');
 const { version: APP_VERSION } = require('../package.json');
@@ -40,13 +42,33 @@ const getPublicDir = () => {
 
 const PUBLIC_DIR = getPublicDir();
 
+// 解析或持久化本地会话密钥（避免源码硬编码密钥）
+function resolveSessionSecret() {
+    const envSecret = String(process.env.XIWO_SESSION_SECRET || '').trim();
+    if (envSecret) return envSecret;
+
+    const secretPath = path.join(dataStore.getDataDirectory(), '.session_secret');
+    try {
+        if (fs.existsSync(secretPath)) {
+            const saved = fs.readFileSync(secretPath, 'utf-8').trim();
+            if (saved) return saved;
+        }
+        const generated = crypto.randomBytes(32).toString('hex');
+        fs.writeFileSync(secretPath, generated, { encoding: 'utf-8', mode: 0o600 });
+        return generated;
+    } catch (err) {
+        console.warn('[Server] 持久化会话密钥失败，回退为进程临时密钥:', err.message);
+        return crypto.randomBytes(32).toString('hex');
+    }
+}
+
 // 解析 JSON 与 URL 编码
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+app.use(express.json({ limit: '1mb' }));
+app.use(express.urlencoded({ extended: true, limit: '1mb' }));
 
 // 会话管理（纯内存会话，轻量且适合机房离线环境）
 const sessionMiddleware = session({
-    secret: 'xiwo_pet_classroom_secret_2026',
+    secret: resolveSessionSecret(),
     resave: false,
     saveUninitialized: false,
     rolling: true,
@@ -105,19 +127,36 @@ server.listen(PORT, process.env.XIWO_BIND_HOST || '0.0.0.0', () => {
     console.log('====================================================');
 });
 
+function flushAndSaveAll() {
+    decayService.stop();
+    dataStore.flushPendingSaves();
+    dataStore.saveStudents();
+    dataStore.saveOutfits();
+}
+
 // 优雅退出处理
 process.on('SIGINT', () => {
     console.log('[Server] 正在保存数据并关闭服务...');
-    decayService.stop();
-    dataStore.saveStudents();
-    dataStore.saveOutfits();
+    flushAndSaveAll();
     process.exit(0);
 });
 
 process.on('SIGTERM', () => {
     console.log('[Server] 收到终止信号，正在保存数据并关闭服务...');
-    decayService.stop();
-    dataStore.saveStudents();
-    dataStore.saveOutfits();
+    flushAndSaveAll();
     process.exit(0);
+});
+
+process.on('unhandledRejection', (reason) => {
+    console.error('[Server] Unhandled Promise Rejection:', reason);
+});
+
+process.on('uncaughtException', (err) => {
+    console.error('[Server] Uncaught Exception, saving data before exit:', err);
+    try {
+        flushAndSaveAll();
+    } catch (saveErr) {
+        console.error('[Server] 保存数据失败:', saveErr);
+    }
+    process.exit(1);
 });
