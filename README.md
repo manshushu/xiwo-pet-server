@@ -25,8 +25,7 @@
 ├── 教师大屏入口.html             # 教师大屏快捷入口
 ├── 使用说明.txt                  # 机房部署与使用指南
 ├── CHANGELOG.md                  # 版本更新记录
-├── VERSION                       # 当前版本号
-└── package.json
+└── package.json                  # 项目配置与当前版本号
 ```
 
 ## 快速运行

@@ -66,6 +66,7 @@ test.before(async () => {
 });
 
 test.after(async () => {
+    dataStore.flushPendingSaves();
     if (server) {
         await new Promise(resolve => server.close(resolve));
     }
