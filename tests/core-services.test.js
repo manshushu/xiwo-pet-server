@@ -10,6 +10,7 @@ const tmpDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'xiwo-core-test-'));
 process.env.XIWO_DATA_DIR = tmpDataDir;
 
 const dataStore = require('../src/services/data-store');
+const jsonStorage = require('../src/services/json-storage');
 const scoreHelper = require('../src/services/score-helper');
 const actionLimiter = require('../src/services/action-limiter');
 const recoveryHelper = require('../src/services/recovery-helper');
@@ -41,6 +42,23 @@ test('data-store uses isolated temp directory and writes atomic JSON without lef
     assert.ok(Array.isArray(studentsJson.students) && studentsJson.students.length > 0);
     assert.equal(studentsJson.students.find(s => s.id === stu.id).pet.nickname, '单元测试宠物');
 
+    const leftovers = fs.readdirSync(tmpDataDir).filter(name => name.includes('.tmp.'));
+    assert.deepEqual(leftovers, []);
+
+    dataStore.flushPendingSaves();
+    const logsJson = JSON.parse(fs.readFileSync(path.join(tmpDataDir, 'logs.json'), 'utf8'));
+    assert.ok(Array.isArray(logsJson.logs) && logsJson.logs.some(l => l.id === log.id));
+});
+
+test('json-storage cleans up temp files on failure and honors strict boolean option', () => {
+    const validFile = path.join(tmpDataDir, 'storage-check.json');
+    jsonStorage.writeJsonAtomic(validFile, { ok: true });
+    assert.deepEqual(JSON.parse(fs.readFileSync(validFile, 'utf8')), { ok: true });
+
+    const missingParentTarget = path.join(tmpDataDir, 'missing-subdir', 'fail.json');
+    assert.throws(() => {
+        jsonStorage.writeJsonAtomic(missingParentTarget, { ok: false }, true);
+    });
     const leftovers = fs.readdirSync(tmpDataDir).filter(name => name.includes('.tmp.'));
     assert.deepEqual(leftovers, []);
 });

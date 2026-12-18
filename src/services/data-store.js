@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const bcrypt = require('bcryptjs');
+const { writeJsonAtomic, createDebouncedJsonWriter } = require('./json-storage');
 
 // 统一数据文件存储路径（支持环境变量覆盖、开发环境与 pkg 打包后的可执行文件同级目录）
 const getDataDir = () => {
@@ -31,6 +32,7 @@ const PERMISSIONS_FILE = path.join(DATA_DIR, 'permissions.json');
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
 const ROSTER_FILE = path.join(DATA_DIR, 'roster.json');
 const CLASSES_DIR = path.join(DATA_DIR, 'classes');
+const logsWriter = createDebouncedJsonWriter(LOGS_FILE, () => ({ logs: logsCache }), 200);
 
 function normalizeClassKey(name) {
     return String(name || '').replace(/[\s()（）【】[\]]+/g, '').trim();
@@ -187,18 +189,6 @@ const DEFAULT_STUDENT_NAMES = [
     '彭宇辰', '曾楚涵', '萧天逸', '田雨馨', '董子轩', '袁若水', '潘俊宇', '于梦瑶', '蒋浩然', '蔡佳颖',
     '余明轩', '叶梓涵', '杜宇飞', '苏若琳', '魏宏远'
 ];
-
-// 安全写入 JSON 文件
-function writeJsonAtomic(filePath, data, strict = false) {
-    try {
-        const tempPath = `${filePath}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 7)}`;
-        fs.writeFileSync(tempPath, JSON.stringify(data, null, 2), 'utf-8');
-        fs.renameSync(tempPath, filePath);
-    } catch (err) {
-        console.error('[DataStore] 写入文件失败:', filePath, err);
-        if (strict) throw err;
-    }
-}
 
 class DataStore {
     constructor() {
@@ -1152,7 +1142,7 @@ class DataStore {
         const entry = this.buildLogEntry(type, detail, studentId, studentName, operator, meta);
         logsCache.unshift(entry);
         this.flushLogOverflowIfNeeded();
-        writeJsonAtomic(LOGS_FILE, { logs: logsCache });
+        logsWriter.schedule();
         return entry;
     }
 
@@ -1175,8 +1165,12 @@ class DataStore {
             logsCache.unshift(entries[i]);
         }
         this.flushLogOverflowIfNeeded();
-        writeJsonAtomic(LOGS_FILE, { logs: logsCache });
+        logsWriter.schedule();
         return entries;
+    }
+
+    flushPendingSaves() {
+        logsWriter.flush();
     }
 
     getLogById(logId) {
@@ -1205,6 +1199,7 @@ class DataStore {
         const entry = logsCache.find(l => l.id === logId);
         if (entry) {
             updater(entry);
+            logsWriter.flush();
             writeJsonAtomic(LOGS_FILE, { logs: logsCache });
             return entry;
         }
