@@ -43,6 +43,7 @@
         </div>
 
         <div class="nav-actions">
+            <button type="button" class="btn-nav" onclick="location.href='/student/training.html'">🧩 编程挑战</button>
             <button class="btn-nav" id="btn-daily-checkin" onclick="window.studentApp.handleDailyCheckin()">📅 签到(+10💰)</button>
             <button class="btn-nav" onclick="window.studentApp.openRulesModal('score')">📖 玩法规则</button>
             <button class="btn-nav" onclick="window.studentApp.openLogsModal()">📜 足迹</button>
@@ -109,6 +110,17 @@
                 <div class="pet-hero-shadow"></div>
                 <div class="pet-flip-box" id="visitor-flip-box">
                     <div class="pet-rig" id="visitor-pet-rig"></div>
+                </div>
+            </div>
+
+            <!-- 庭院底部经验与孵化进度条 -->
+            <div class="pet-growth-bar" id="pet-growth-bar">
+                <div class="pet-growth-meta">
+                    <span class="pet-growth-title" id="pet-growth-title">🥚 正在孵化中</span>
+                    <span class="pet-growth-text" id="pet-exp-text">0 / 30 经验 · 还差 30 点孵化</span>
+                </div>
+                <div class="pet-growth-track">
+                    <div class="pet-growth-fill" id="pet-exp-fill" style="width: 0%;"></div>
                 </div>
             </div>
         </div>
@@ -366,7 +378,7 @@
     <div class="modal-overlay" id="modal-starter-adopt">
         <div class="modal-box" style="max-width: 920px;">
             <div class="modal-header">
-                <span class="modal-title" id="starter-adopt-title">🌟 领养你的成长伙伴</span>
+                <span class="modal-title" id="starter-adopt-title">🌟 领养你的宠物蛋伙伴（攒够 30 经验即可破壳孵化）</span>
             </div>
             <div class="modal-body">
                 <div class="starter-adopt-grid" id="starter-adopt-grid"></div>
@@ -457,7 +469,7 @@
                 <button class="modal-close" onclick="window.studentApp.closeModal('modal-rules')">&times;</button>
             </div>
             <div class="modal-body" style="padding: 12px; text-align: center;">
-                <img id="student-rules-poster-img" src="/shared/assets/score_rules_poster.png" alt="玩法规则海报" style="width: 100%; height: auto; border-radius: 12px; display: block;">
+                <img id="student-rules-poster-img" loading="lazy" alt="玩法规则海报" style="width: 100%; height: auto; border-radius: 12px; display: block;">
             </div>
         </div>
     </div>

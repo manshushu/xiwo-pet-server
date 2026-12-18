@@ -77,7 +77,15 @@ function syncStudentMilestones(studentId, periodKey) {
     if (!raw || !raw.pet) return [];
     let unlocked = [];
     dataStore.updateStudent(studentId, s => {
+        const hadMissing =
+            !Array.isArray(s.pet.unlockedBases) ||
+            !Array.isArray(s.pet.unlockedFloaters) ||
+            !Array.isArray(s.pet.unlockedAuras) ||
+            !Array.isArray(s.pet.unlockedPalettes);
         unlocked = evaluateMilestoneUnlocks(s, periodKey);
+        if (!hadMissing && unlocked.length === 0) {
+            return false;
+        }
     });
     return unlocked;
 }
@@ -105,7 +113,7 @@ function tryGrantFirstSetBonus(studentId, req) {
             '系统奖励',
             { ip: getClientIp(req), deviceId: getClientDeviceId(req), setId: activeSet.id, coinsGain: granted }
         );
-        broadcaster.broadcastScoreUpdate(updated, `首次激活${activeSet.name}套装`, granted, 0);
+        broadcaster.broadcastScoreUpdate(updated, `首次激活${activeSet.name}套装`, granted, 0, 'system');
     }
     return granted;
 }
@@ -148,6 +156,7 @@ function requireStudent(req, res, next) {
 }
 
 router.use(requireStudent);
+router.use('/training', require('./training').student);
 router.use(studentActionCooldownMiddleware(2000));
 
 function attachStudentHonors(safeStudent, badgeMap, periodKey) {
@@ -208,6 +217,7 @@ router.get('/me', (req, res) => {
         newlyUnlocked,
         permissions,
         personalUnlock,
+        homeworkState: dataStore.getStudentHomeworkState(studentId),
         effectiveMode,
         config: {
             className: cfg.className || '班级',
@@ -275,7 +285,7 @@ router.post('/checkin', (req, res) => {
         updated.displayName,
         { ip: getClientIp(req), deviceId: getClientDeviceId(req) }
     );
-    broadcaster.broadcastScoreUpdate(updated, '每日签到', 10, 0);
+    broadcaster.broadcastScoreUpdate(updated, '每日签到', 10, 0, 'checkin');
 
     const badgeMap = computeClassHonorBadges(dataStore.getAllSafeStudents(), periodKey);
     const enriched = attachStudentHonors(latestSafe, badgeMap, periodKey);
@@ -419,7 +429,7 @@ router.post('/feed', (req, res) => {
             itemName: foodName
         }
     );
-    broadcaster.broadcastScoreUpdate(student, `品尝${foodName}`, -cost, fullnessBoost);
+    broadcaster.broadcastScoreUpdate(student, `品尝${foodName}`, -cost, fullnessBoost, 'self');
     broadcaster.broadcastAll('pet_animation', {
         studentId: student.id,
         animation: 'eat',
@@ -512,8 +522,8 @@ router.post('/visit-interact', (req, res) => {
 
         broadcastPetLevelUpIfNeeded(visitor, visitorEvo);
         broadcastPetLevelUpIfNeeded(host, hostEvo);
-        broadcaster.broadcastScoreUpdate(visitor, `串门投喂${host.displayName}`, -giftCost, 0);
-        broadcaster.broadcastScoreUpdate(host, `${visitor.displayName}串门投喂`, 0, 10);
+        broadcaster.broadcastScoreUpdate(visitor, `串门投喂${host.displayName}`, -giftCost, 0, 'self');
+        broadcaster.broadcastScoreUpdate(host, `${visitor.displayName}串门投喂`, 0, 10, 'social');
 
         dataStore.addLog(
             'visit_treat',
@@ -588,7 +598,7 @@ router.post('/visit-interact', (req, res) => {
             recordPeriodGrowth(h.pet, 2, periodKey);
         });
 
-        broadcaster.broadcastScoreUpdate(host, `${visitor.displayName}夸夸穿搭`, 2, 0);
+        broadcaster.broadcastScoreUpdate(host, `${visitor.displayName}夸夸穿搭`, 2, 0, 'social');
         dataStore.addLog(
             'visit_praise_style',
             `夸赞了 ${host.displayName} 的宠物穿搭，对方获得 +2 课堂币与 +1 人气值`,
@@ -673,10 +683,10 @@ router.post('/visit-interact', (req, res) => {
             });
             broadcastPetLevelUpIfNeeded(visitor, visitorEvo);
             broadcastPetLevelUpIfNeeded(host, hostEvo);
-            broadcaster.broadcastScoreUpdate(visitor, `与${host.displayName}贴贴`, gotFirstCoinBonus ? 5 : 0, 0);
-            broadcaster.broadcastScoreUpdate(host, `与${visitor.displayName}贴贴`, 0, 0);
+            broadcaster.broadcastScoreUpdate(visitor, `与${host.displayName}贴贴`, gotFirstCoinBonus ? 5 : 0, 0, 'self');
+            broadcaster.broadcastScoreUpdate(host, `与${visitor.displayName}贴贴`, 0, 0, 'social');
         } else if (gotFirstCoinBonus) {
-            broadcaster.broadcastScoreUpdate(visitor, `今日首次串门贴贴`, 5, 0);
+            broadcaster.broadcastScoreUpdate(visitor, `今日首次串门贴贴`, 5, 0, 'self');
         }
 
         const logDesc = canGainExp
@@ -754,7 +764,7 @@ router.post('/skin/equip', (req, res) => {
         s.pet.currentSkin = skinId;
     });
 
-    broadcaster.broadcastClassState();
+    broadcaster.broadcastStudentUpdate(studentId);
     res.json({ success: true, currentSkin: skinId });
 });
 
@@ -815,7 +825,7 @@ router.post('/skin/buy', (req, res) => {
             itemName: skinConfig.name
         }
     );
-    broadcaster.broadcastScoreUpdate(student, '兑换形象', -officialPrice, 0);
+    broadcaster.broadcastScoreUpdate(student, '兑换形象', -officialPrice, 0, 'self');
 
     res.json({ success: true, student: dataStore.getSafeStudentById(studentId) });
 });
@@ -837,7 +847,7 @@ router.post('/background/equip', (req, res) => {
         dataStore.updateStudent(studentId, s => {
             s.pet.currentBackground = null;
         });
-        broadcaster.broadcastClassState();
+        broadcaster.broadcastStudentUpdate(studentId);
         return res.json({ success: true, currentBackground: null });
     }
 
@@ -861,7 +871,7 @@ router.post('/background/equip', (req, res) => {
         s.pet.currentBackground = bgId;
     });
 
-    broadcaster.broadcastClassState();
+    broadcaster.broadcastStudentUpdate(studentId);
     res.json({ success: true, currentBackground: bgId });
 });
 
@@ -926,7 +936,7 @@ router.post('/background/buy', (req, res) => {
             itemName: bgConfig.name
         }
     );
-    broadcaster.broadcastScoreUpdate(student, '兑换背景', -officialPrice, 0);
+    broadcaster.broadcastScoreUpdate(student, '兑换背景', -officialPrice, 0, 'self');
 
     res.json({ success: true, student: dataStore.getSafeStudentById(studentId) });
 });
@@ -948,7 +958,7 @@ function registerCosmeticRoutes({ routePrefix, catalogMap, currentField, unlocke
             dataStore.updateStudent(studentId, s => {
                 s.pet[currentField] = null;
             });
-            broadcaster.broadcastClassState();
+            broadcaster.broadcastStudentUpdate(studentId);
             return res.json({ success: true, [currentField]: null });
         }
 
@@ -968,7 +978,7 @@ function registerCosmeticRoutes({ routePrefix, catalogMap, currentField, unlocke
             s.pet[currentField] = itemId;
         });
 
-        broadcaster.broadcastClassState();
+        broadcaster.broadcastStudentUpdate(studentId);
         res.json({ success: true, [currentField]: itemId });
     });
 
@@ -1024,7 +1034,7 @@ function registerCosmeticRoutes({ routePrefix, catalogMap, currentField, unlocke
                 itemName: cfg.name
             }
         );
-        broadcaster.broadcastScoreUpdate(student, `兑换${label}`, -cfg.price, 0);
+        broadcaster.broadcastScoreUpdate(student, `兑换${label}`, -cfg.price, 0, 'self');
 
         res.json({ success: true, student: dataStore.getSafeStudentById(studentId) });
     });
@@ -1088,7 +1098,7 @@ router.post('/starter/choose', (req, res) => {
         student.displayName,
         { ip: getClientIp(req), deviceId: getClientDeviceId(req), skinId }
     );
-    broadcaster.broadcastClassState();
+    broadcaster.broadcastStudentUpdate(studentId);
 
     res.json({ success: true, student: dataStore.getSafeStudentById(studentId) });
 });
@@ -1135,7 +1145,7 @@ router.post('/starter/draw', (req, res) => {
         student.displayName,
         { ip: getClientIp(req), deviceId: getClientDeviceId(req), drawnSkinId: drawn.id }
     );
-    broadcaster.broadcastClassState();
+    broadcaster.broadcastStudentUpdate(studentId);
 
     res.json({
         success: true,
@@ -1172,7 +1182,7 @@ router.post('/starter/confirm', (req, res) => {
         student.displayName,
         { ip: getClientIp(req), deviceId: getClientDeviceId(req), skinId: student.pet.currentSkin }
     );
-    broadcaster.broadcastClassState();
+    broadcaster.broadcastStudentUpdate(studentId);
 
     res.json({ success: true, student: dataStore.getSafeStudentById(studentId) });
 });
@@ -1213,7 +1223,7 @@ router.post('/pet/next-round', (req, res) => {
         student.displayName,
         { ip: getClientIp(req), deviceId: getClientDeviceId(req), generation: student.pet.generation }
     );
-    broadcaster.broadcastClassState();
+    broadcaster.broadcastStudentUpdate(studentId);
 
     res.json({ success: true, student: dataStore.getSafeStudentById(studentId) });
 });
@@ -1278,7 +1288,7 @@ router.post('/accessories/buy', (req, res) => {
             itemName: accConfig.name
         }
     );
-    broadcaster.broadcastScoreUpdate(student, `解锁配饰:${accConfig.name}`, -accConfig.price, 0);
+    broadcaster.broadcastScoreUpdate(student, `解锁配饰:${accConfig.name}`, -accConfig.price, 0, 'self');
 
     res.json({ success: true, student: dataStore.getSafeStudentById(studentId) });
 });
@@ -1321,7 +1331,7 @@ router.post('/accessories/equip', (req, res) => {
         }
     });
 
-    broadcaster.broadcastClassState();
+    broadcaster.broadcastStudentUpdate(studentId);
     res.json({ success: true, pet: student.pet });
 });
 
@@ -1393,7 +1403,7 @@ router.post('/wardrobe/buy', (req, res) => {
         student.displayName,
         { ip: getClientIp(req), deviceId: getClientDeviceId(req), coinsSpent: item.price, itemType: category, itemId, itemName: item.name }
     );
-    broadcaster.broadcastScoreUpdate(student, `兑换${catCfg.label}`, -item.price, 0);
+    broadcaster.broadcastScoreUpdate(student, `兑换${catCfg.label}`, -item.price, 0, 'self');
 
     const firstSetBonusCoins = tryGrantFirstSetBonus(studentId, req);
     const periodKey = getCurrentPeriodKey(dataStore.getConfig());
@@ -1492,7 +1502,7 @@ router.post('/wardrobe/equip', (req, res) => {
         }
     });
 
-    broadcaster.broadcastClassState();
+    broadcaster.broadcastStudentUpdate(studentId);
     const firstSetBonusCoins = tryGrantFirstSetBonus(studentId, req);
     const periodKey = getCurrentPeriodKey(dataStore.getConfig());
     const badgeMap = computeClassHonorBadges(dataStore.getAllSafeStudents(), periodKey);
@@ -1538,7 +1548,7 @@ router.post('/wardrobe/preset', (req, res) => {
             s.pet.yardDecor = preset.yardDecor || { left: 'decor_left_plant', right: null, top: null };
         });
         const firstSetBonusCoins = tryGrantFirstSetBonus(studentId, req);
-        broadcaster.broadcastClassState();
+        broadcaster.broadcastStudentUpdate(studentId);
         const periodKey = getCurrentPeriodKey(dataStore.getConfig());
         const badgeMap = computeClassHonorBadges(dataStore.getAllSafeStudents(), periodKey);
         return res.json({ success: true, firstSetBonusCoins, student: attachStudentHonors(dataStore.getSafeStudentById(studentId), badgeMap, periodKey) });
@@ -1651,7 +1661,7 @@ router.post('/gacha/draw', (req, res) => {
     );
     const netCoinsDelta = (useTicket ? 0 : -GACHA_CONFIG.cost) + (isDuplicate ? GACHA_CONFIG.duplicateRefundCoins : 0);
     if (netCoinsDelta !== 0) {
-        broadcaster.broadcastScoreUpdate(student, '潮玩盲盒', netCoinsDelta, 0);
+        broadcaster.broadcastScoreUpdate(student, '潮玩盲盒', netCoinsDelta, 0, 'self');
     }
 
     const periodKey = getCurrentPeriodKey(dataStore.getConfig());

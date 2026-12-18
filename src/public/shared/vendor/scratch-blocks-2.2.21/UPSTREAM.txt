@@ -1,0 +1,6 @@
+Scratch Blocks 2.2.21
+Source: https://github.com/scratchfoundation/scratch-blocks
+Distribution: https://registry.npmjs.org/scratch-blocks/-/scratch-blocks-2.2.21.tgz
+Unmodified dist/main.mjs and upstream image assets are served locally.
+Copyright Scratch Foundation and Massachusetts Institute of Technology.
+See LICENSE and TRADEMARK. The upstream distribution includes Blockly and Scratch translations.

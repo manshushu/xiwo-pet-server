@@ -4,7 +4,7 @@ const bcrypt = require('bcryptjs');
 const dataStore = require('../services/data-store');
 const broadcaster = require('../ws/broadcaster');
 const wsServer = require('../ws/ws-server');
-const { applyStudentScoreChange } = require('../services/score-helper');
+const { applyStudentScoreChange, applyBatchStudentScoreChange } = require('../services/score-helper');
 const { getCurrentPeriodKey, computeStudentMetrics, computeClassHonorBadges, buildLeaderboard } = require('../services/ranking-helper');
 const { LEADERBOARD_TYPES } = require('../public/shared/js/skins-catalog');
 const { buildAuditLogs, revertSingleLog } = require('../services/recovery-helper');
@@ -63,6 +63,7 @@ function requireTeacher(req, res, next) {
 }
 
 router.use(requireTeacher);
+router.use('/training', require('./training').teacher);
 
 // 获取所有学生全量数据（脱敏下发，杜绝泄露密码哈希）
 router.get('/students', (req, res) => {
@@ -114,21 +115,15 @@ router.post('/score', (req, res) => {
 
     const cDelta = Number(coinsDelta) || 0;
     const fDelta = Number(fullnessDelta) || 0;
-    let updatedCount = 0;
-
-    studentIds.forEach(id => {
-        const result = applyStudentScoreChange(id, {
-            coinsDelta: cDelta,
-            fullnessDelta: fDelta,
-            reason,
-            operator: '教师'
-        });
-        if (result) {
-            updatedCount += 1;
-        }
+    const batchRes = applyBatchStudentScoreChange(studentIds, {
+        coinsDelta: cDelta,
+        fullnessDelta: fDelta,
+        reason,
+        operator: '教师',
+        source: 'teacher'
     });
 
-    res.json({ success: true, count: updatedCount });
+    res.json({ success: true, count: batchRes.count });
 });
 
 // 切换课堂模式
@@ -163,12 +158,13 @@ router.post('/homework-unlock/revoke', (req, res) => {
 
     if (all) {
         const currentUnlocks = Object.keys(dataStore.getPermissions().studentUnlocks || {});
-        dataStore.clearAllStudentUnlocks();
+        dataStore.clearAllStudentUnlocks({ markRevoked: true });
         currentUnlocks.forEach(sid => {
             broadcaster.sendToStudent(Number(sid), 'personal_unlock_update', {
                 unlocked: false,
                 level: 'revoked',
                 unlock: null,
+                feedback: '老师已结束本次自由活动',
                 message: '📚 教师已收回本次作业个人自由活动权限'
             });
         });
@@ -186,11 +182,16 @@ router.post('/homework-unlock/revoke', (req, res) => {
         return res.status(404).json({ success: false, message: '学生未找到' });
     }
 
-    const existed = dataStore.revokeStudentUnlock(numId);
+    const existed = dataStore.revokeStudentUnlock(numId, {
+        status: 'revoked',
+        feedback: '老师已结束本次自由活动',
+        source: 'teacher'
+    });
     broadcaster.sendToStudent(numId, 'personal_unlock_update', {
         unlocked: false,
         level: 'revoked',
         unlock: null,
+        feedback: '老师已结束本次自由活动',
         message: '📚 教师已收回你的个人自由活动权限'
     });
     dataStore.addLog('homework_unlock_revoke', `收回了 ${student.displayName} 的作业个人自由活动权限`, student.id, student.displayName, '教师');
@@ -226,21 +227,20 @@ router.post('/class-bonus', (req, res) => {
         ? req.body.reason.trim()
         : '全班守纪与专注基础奖励';
 
-    const activeStudents = dataStore.getAllStudents().filter(s => s.status === 'active');
-    let count = 0;
-    activeStudents.forEach(st => {
-        const r = applyStudentScoreChange(st.id, {
-            rawCoinsDelta: coins,
-            fullnessDelta: 2,
-            reason,
-            logType: 'class_bonus',
-            operator: '教师'
-        });
-        if (r) count += 1;
+    const activeIds = dataStore.getAllStudents()
+        .filter(s => s.status === 'active')
+        .map(s => s.id);
+    const batchRes = applyBatchStudentScoreChange(activeIds, {
+        rawCoinsDelta: coins,
+        fullnessDelta: 2,
+        reason,
+        logType: 'class_bonus',
+        operator: '教师',
+        source: 'teacher'
     });
 
     broadcaster.broadcastClassState();
-    res.json({ success: true, count, coins });
+    res.json({ success: true, count: batchRes.count, coins });
 });
 
 // 教师端查看多维荣耀排行榜（开放全部 5 大分榜，支持投屏结算）

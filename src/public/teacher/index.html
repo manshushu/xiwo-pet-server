@@ -7,6 +7,32 @@
     <link rel="stylesheet" href="/shared/css/pet.css">
     <link rel="stylesheet" href="/shared/css/themes.css">
     <link rel="stylesheet" href="/teacher/css/teacher.css">
+    <style>
+        .teacher-header .top-class-tools { margin-left: auto; }
+        .teacher-header .top-class-tools .btn-tool { white-space: nowrap; }
+        .teacher-header .top-class-bonus { background: #ffe4a9; border-color: #f2cf83; border-bottom-color: #d4a64d; color: #583d16; }
+        .teacher-header .top-class-bonus:hover { background: #fff1cd; }
+        .teacher-header .top-class-more { position: relative; }
+        .teacher-header .top-class-more summary { list-style: none; }
+        .teacher-header .top-class-more summary::-webkit-details-marker { display: none; }
+        .teacher-header .top-class-more-panel {
+            position: absolute; right: 0; top: calc(100% + 8px); width: 164px; padding: 5px;
+            display: grid; gap: 2px; border: 2px solid var(--border-card); border-radius: 14px;
+            background: #fffdf9; box-shadow: 0 8px 20px #5a4b3226; z-index: 1;
+            max-height: min(50vh, 360px); overflow-y: auto;
+        }
+        .teacher-header .top-class-more:not([open]) .top-class-more-panel { display: none; }
+        .teacher-header .top-class-more-panel .btn-tool {
+            border: 0; border-radius: 8px; padding: 7px 9px; background: transparent;
+            transform: none; text-align: left;
+        }
+        .teacher-header .top-class-more-panel .btn-tool:hover,
+        .teacher-header .top-class-more-panel .btn-tool:focus-visible { background: var(--bg-soft); }
+        @media (max-width: 760px) {
+            .teacher-header .top-class-tools { margin-left: 0; }
+            .teacher-header .top-class-more-panel { max-width: calc(100vw - 48px); }
+        }
+    </style>
 </head>
 <body>
     <!-- 顶部教师控制栏 -->
@@ -30,43 +56,64 @@
             <span class="mode-countdown" id="mode-countdown-timer">⏳ 05:00</span>
         </div>
 
-        <!-- 教师专属功能组 -->
-        <div class="tool-group">
-            <button class="btn-tool" id="btn-revoke-all-unlocks" onclick="window.teacherApp.revokeAllHomeworkUnlocks()" title="一键收回全班通过作业解锁的个人自由活动权限">
-                <span>🔒</span> 收回作业解锁
-            </button>
-            <button class="btn-tool" onclick="window.teacherApp.openTeacherGuidesModal('score')">
-                <span>📖</span> 玩法海报
-            </button>
-            <button class="btn-tool" onclick="window.teacherApp.openTeacherLeaderboard()">
-                <span>🏆</span> 荣耀榜单
-            </button>
-            <button class="btn-tool" onclick="window.teacherApp.giveClassBonus(10)">
-                <span>🌟</span> 全班基础分
-            </button>
-            <button class="btn-tool" onclick="window.teacherApp.openRandomPicker()">
-                <span>🎲</span> 随机提问
-            </button>
-            <button class="btn-tool" onclick="window.teacherApp.openRosterModal()">
-                <span>👥</span> 学生管理
-            </button>
-            <button class="btn-tool" onclick="window.teacherApp.openLogsModal()">
-                <span>📜</span> 课堂日志
-            </button>
-            <button class="btn-tool" onclick="window.teacherApp.exportData()">
-                <span>💾</span> 数据备份
-            </button>
-            <button class="btn-tool" onclick="window.teacherApp.openSettingsModal()">
-                <span>⚙️</span> 设置
-            </button>
-            <button class="btn-tool" id="btn-notify-toggle" onclick="window.teacherApp.handleNotifyButtonClick()" title="开启或测试浏览器桌面审批提醒">
-                <span id="notify-toggle-icon">🔔</span> <span id="notify-toggle-text">开启提醒</span>
+        <!-- 教师常用操作 -->
+        <div class="tool-group top-class-tools">
+            <button class="btn-tool top-class-bonus" onclick="window.teacherApp.giveClassBonus(10)">
+                <span>🌟</span> 全班加分
             </button>
             <button class="btn-tool" id="btn-pwd-reset-queue" onclick="window.teacherApp.openPwdResetModal()" title="查看并批量审批学生密码重置申请">
                 <span>🔑</span> 重置审批
                 <span class="btn-tool-badge" id="pwd-reset-badge" style="display:none;">0</span>
             </button>
+            <button class="btn-tool" id="btn-revoke-all-unlocks" onclick="window.teacherApp.revokeAllHomeworkUnlocks()" title="一键收回全班通过作业解锁的个人自由活动权限">
+                <span>🔒</span> 收回作业解锁
+            </button>
+            <details class="top-class-more" id="teacher-top-more">
+                <summary class="btn-tool">更多 <span aria-hidden="true">▾</span></summary>
+                <div class="top-class-more-panel">
+                <button type="button" class="btn-tool" onclick="location.href='/teacher/training.html'"><span>🧩</span> 编程题库</button>
+                <button class="btn-tool" onclick="window.teacherApp.openTeacherGuidesModal('score')">
+                    <span>📖</span> 玩法海报
+                </button>
+                <button class="btn-tool" onclick="window.teacherApp.openTeacherLeaderboard()">
+                    <span>🏆</span> 荣耀榜单
+                </button>
+                <button class="btn-tool" onclick="window.teacherApp.openRosterModal()">
+                    <span>👥</span> 学生管理
+                </button>
+                <button class="btn-tool" onclick="window.teacherApp.openLogsModal()">
+                    <span>📜</span> 课堂日志
+                </button>
+                <button class="btn-tool" onclick="window.teacherApp.exportData()">
+                    <span>💾</span> 数据备份
+                </button>
+                <button class="btn-tool" onclick="window.teacherApp.openSettingsModal()">
+                    <span>⚙️</span> 设置
+                </button>
+                <button class="btn-tool" id="btn-notify-toggle" onclick="window.teacherApp.handleNotifyButtonClick()" title="开启或测试浏览器桌面审批提醒">
+                    <span id="notify-toggle-icon">🔔</span> <span id="notify-toggle-text">开启提醒</span>
+                </button>
+                </div>
+            </details>
         </div>
+        <script>
+            (() => {
+                const more = document.getElementById('teacher-top-more');
+                document.addEventListener('click', event => {
+                    if (more.open && !more.contains(event.target)) more.open = false;
+                });
+                more.addEventListener('click', event => {
+                    if (event.target.closest('.top-class-more-panel button')) more.open = false;
+                });
+                more.addEventListener('keydown', event => {
+                    if (event.key === 'Escape' && more.open) {
+                        event.preventDefault();
+                        more.open = false;
+                        more.querySelector('summary').focus();
+                    }
+                });
+            })();
+        </script>
     </header>
 
     <!-- 主展示区 -->
@@ -338,7 +385,7 @@
                 <button class="modal-close" onclick="window.teacherApp.closeModal('modal-teacher-guides')">&times;</button>
             </div>
             <div class="modal-body" style="padding:12px; text-align:center;">
-                <img id="teacher-guide-poster-img" src="/shared/assets/score_rules_poster.png" alt="玩法规则海报" style="width:100%; height:auto; border-radius:12px; display:block;">
+                <img id="teacher-guide-poster-img" loading="lazy" alt="玩法规则海报" style="width:100%; height:auto; border-radius:12px; display:block;">
             </div>
         </div>
     </div>
@@ -346,6 +393,6 @@
     <!-- 脚本引入 -->
     <script src="/shared/js/skins-catalog.js"></script>
     <script src="/shared/js/pet-renderer.js"></script>
-    <script src="/teacher/js/teacher.js"></script>
+    <script src="/teacher/js/teacher.js?v=20261216-reset1"></script>
 </body>
 </html>

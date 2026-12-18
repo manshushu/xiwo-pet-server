@@ -1,14 +1,15 @@
 const express = require('express');
 const router = express.Router();
 const bcrypt = require('bcryptjs');
+const crypto = require('node:crypto');
 const dataStore = require('../services/data-store');
 const broadcaster = require('../ws/broadcaster');
 const pwdResetQueue = require('../services/pwd-reset-queue');
 const {
-    MAX_LOGIN_FAILURES,
     getClientIp,
     getClientDeviceId,
     isDefaultStudentPassword,
+    primeDefaultPasswordCache,
     validateNewStudentPassword,
     checkLoginBlocked,
     recordLoginFailure,
@@ -41,7 +42,7 @@ router.post('/teacher/login', (req, res) => {
 });
 
 // 学生登录
-router.post('/student/login', (req, res) => {
+router.post('/student/login', async (req, res) => {
     const { username, password } = req.body;
     if (!username || !password) {
         return res.status(400).json({ success: false, message: '请输入账号和密码' });
@@ -52,19 +53,7 @@ router.post('/student/login', (req, res) => {
     const defaultPwd = dataStore.getConfig().defaultStudentPassword || '123';
     const blockState = checkLoginBlocked(clientIp, username);
     if (blockState.blocked) {
-        const blockedStudent = dataStore.getStudentByUsername(username);
-        const isUsingDefault = blockedStudent ? isDefaultStudentPassword(blockedStudent, defaultPwd) : false;
-        const blockMsg = isUsingDefault
-            ? `密码连续错误次数过多，请 ${blockState.remainSec} 秒后再试。提示：你是第一次登录，还没改过密码，倒计时结束后请直接输入初始密码 ${defaultPwd} 登录。`
-            : `密码连续错误次数过多，请 ${blockState.remainSec} 秒后再试`;
-        return res.status(429).json({
-            success: false,
-            locked: true,
-            remainSec: blockState.remainSec,
-            isDefaultPassword: isUsingDefault,
-            defaultPassword: isUsingDefault ? defaultPwd : undefined,
-            message: blockMsg
-        });
+        return res.status(429).json({ success: false, locked: true, remainSec: blockState.remainSec, message: '稍后再试' });
     }
 
     const student = dataStore.getStudentByUsername(username);
@@ -76,50 +65,36 @@ router.post('/student/login', (req, res) => {
         return res.status(403).json({ success: false, message: '该账号今日已被暂停使用，请联系任课教师' });
     }
 
-    const valid = bcrypt.compareSync(password, student.passwordHash);
+    const trainingClass = String(dataStore.getConfig().className || '');
+    const valid = await bcrypt.compare(password, student.passwordHash);
+    if (trainingClass !== String(dataStore.getConfig().className || '')) {
+        return res.status(409).json({ success: false, message: '班级刚切换，请重新登录' });
+    }
     if (!valid) {
-        const isUsingDefault = isDefaultStudentPassword(student, defaultPwd);
         const failInfo = recordLoginFailure(clientIp, username);
-        dataStore.addLog(
-            'login_fail',
-            `学生端登录密码错误（IP: ${clientIp || '未知'}）`,
-            student.id,
-            student.displayName,
-            student.displayName,
-            { ip: clientIp, deviceId, isDefaultPassword: isUsingDefault }
-        );
-
-        let msg;
-        if (failInfo.locked && isUsingDefault) {
-            msg = `密码连续输错 ${MAX_LOGIN_FAILURES} 次，请 ${failInfo.lockSec} 秒后再试。提示：你是第一次登录，还没改过密码，请直接输入初始密码 ${defaultPwd} 登录（进去后再改自己的密码）。`;
-        } else if (failInfo.locked) {
-            msg = `密码连续输错 ${MAX_LOGIN_FAILURES} 次，该账号已暂时锁定 ${failInfo.lockSec} 秒，请稍后再试或联系老师重置密码`;
-        } else if (isUsingDefault) {
-            msg = `你是第一次登录，还没改过密码，请直接输入初始密码 ${defaultPwd} 登录（进去后再改自己的密码）。还可尝试 ${failInfo.remaining} 次。`;
-        } else {
-            msg = `密码错误（还可尝试 ${failInfo.remaining} 次）；如忘记密码可请老师重置`;
-        }
-
-        return res.status(401).json({
+        dataStore.addLog('login_fail', '学生端登录密码错误', student.id, student.displayName, student.displayName, { ip: clientIp, deviceId });
+        return res.status(failInfo.locked ? 429 : 401).json({
             success: false,
-            message: msg,
+            message: failInfo.locked ? '稍后再试' : '密码不对',
             locked: failInfo.locked,
-            remainSec: failInfo.locked ? failInfo.lockSec : 0,
-            remaining: failInfo.remaining,
-            isDefaultPassword: isUsingDefault,
-            defaultPassword: isUsingDefault ? defaultPwd : undefined
+            remainSec: failInfo.locked ? failInfo.lockSec : 0
         });
+    }
+    if (String(password) === String(defaultPwd)) {
+        return res.status(403).json({ success: false, message: '请点「忘记密码？」设置个人密码' });
     }
 
     clearLoginFailure(clientIp, username);
     dataStore.recordStudentSeat(student.id, { ip: clientIp, deviceId });
-    const mustChangePassword = isDefaultStudentPassword(student, defaultPwd);
+    const mustChangePassword = false;
+    primeDefaultPasswordCache(student.passwordHash, defaultPwd, mustChangePassword);
 
     req.session.role = 'student';
     req.session.studentId = student.id;
     req.session.username = student.username;
     req.session.displayName = student.displayName;
     req.session.mustChangePassword = mustChangePassword;
+    req.session.trainingClass = trainingClass;
 
     dataStore.addLog(
         'login',
@@ -195,7 +170,7 @@ router.get('/current', (req, res) => {
 });
 
 // 修改学生自身密码
-router.post('/student/change-password', (req, res) => {
+router.post('/student/change-password', async (req, res) => {
     if (!req.session || req.session.role !== 'student') {
         return res.status(401).json({ success: false, message: '未登录' });
     }
@@ -212,14 +187,15 @@ router.post('/student/change-password', (req, res) => {
         return res.status(404).json({ success: false, message: '用户不存在' });
     }
 
-    const valid = bcrypt.compareSync(String(oldPassword || ''), student.passwordHash);
+    const valid = await bcrypt.compare(String(oldPassword || ''), student.passwordHash);
     if (!valid) {
         return res.status(400).json({ success: false, message: '原密码不正确' });
     }
 
     const clientIp = getClientIp(req);
     const deviceId = getClientDeviceId(req);
-    student.passwordHash = bcrypt.hashSync(pwdCheck.password, 8);
+    student.passwordHash = await bcrypt.hash(pwdCheck.password, 8);
+    primeDefaultPasswordCache(student.passwordHash, defaultPwd, false);
     req.session.mustChangePassword = false;
     dataStore.saveStudents();
     dataStore.recordStudentSeat(student.id, { ip: clientIp, deviceId });
@@ -250,19 +226,10 @@ router.post('/student/reset-request', (req, res) => {
         return res.status(403).json({ success: false, message: '该账号今日已被暂停使用，请联系任课教师' });
     }
 
-    const defaultPwd = dataStore.getConfig().defaultStudentPassword || '123';
-    if (isDefaultStudentPassword(student, defaultPwd)) {
-        return res.status(400).json({
-            success: false,
-            isDefaultPassword: true,
-            defaultPassword: defaultPwd,
-            message: `你还没改过密码，请直接用初始密码 ${defaultPwd} 登录`
-        });
-    }
-
     const clientIp = getClientIp(req);
     const deviceId = getClientDeviceId(req);
-    const result = pwdResetQueue.submitRequest(student, { ip: clientIp, deviceId });
+    req.session.recoveryBinding ||= crypto.randomBytes(32).toString('hex');
+    const result = pwdResetQueue.submitRequest(student, { ip: clientIp, deviceId, binding: req.session.recoveryBinding });
     if (!result.ok) {
         return res.status(400).json({ success: false, message: result.message || '提交申请失败' });
     }
@@ -287,9 +254,7 @@ router.get('/student/reset-status', (req, res) => {
     if (!student) {
         return res.json({ success: true, status: 'none' });
     }
-    const clientIp = getClientIp(req);
-    const deviceId = getClientDeviceId(req);
-    const statusInfo = pwdResetQueue.getStatusForStudent(student, { ip: clientIp, deviceId });
+    const statusInfo = pwdResetQueue.getStatusForStudent(student, { binding: req.session.recoveryBinding });
     return res.json({
         success: true,
         ...statusInfo
@@ -319,7 +284,7 @@ router.post('/student/complete-reset', (req, res) => {
 
     const clientIp = getClientIp(req);
     const deviceId = getClientDeviceId(req);
-    const tokenCheck = pwdResetQueue.consumeResetToken(student, resetToken, { ip: clientIp, deviceId });
+    const tokenCheck = pwdResetQueue.consumeResetToken(student, resetToken, { binding: req.session.recoveryBinding });
     if (!tokenCheck.valid) {
         return res.status(400).json({ success: false, message: tokenCheck.message });
     }
@@ -334,6 +299,7 @@ router.post('/student/complete-reset', (req, res) => {
     req.session.username = student.username;
     req.session.displayName = student.displayName;
     req.session.mustChangePassword = false;
+    req.session.trainingClass = String(dataStore.getConfig().className || '');
 
     dataStore.addLog(
         'pwd_change',
@@ -377,7 +343,6 @@ router.get('/class-roster', (req, res) => {
     res.json({
         success: true,
         className: config.className,
-        defaultPassword: config.defaultStudentPassword || '123',
         students
     });
 });

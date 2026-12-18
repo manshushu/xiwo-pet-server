@@ -26,6 +26,7 @@ const OUTFITS_FILE = path.join(DATA_DIR, 'outfits.json');
 const LOGS_FILE = path.join(DATA_DIR, 'logs.json');
 const LOGS_ARCHIVE_DIR = path.join(DATA_DIR, 'logs_archive');
 const ACTIVE_LOG_LIMIT = 2000;
+const ACTIVE_LOG_ARCHIVE_BATCH = 200;
 const PERMISSIONS_FILE = path.join(DATA_DIR, 'permissions.json');
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
 const ROSTER_FILE = path.join(DATA_DIR, 'roster.json');
@@ -159,7 +160,8 @@ let permissionsCache = {
     modeEndTime: null,
     decayEnabled: true,
     allowOutfitPublish: false,
-    studentUnlocks: {}
+    studentUnlocks: {},
+    studentHomeworkStates: {}
 };
 let configCache = {
     port: 3000,
@@ -187,13 +189,14 @@ const DEFAULT_STUDENT_NAMES = [
 ];
 
 // 安全写入 JSON 文件
-function writeJsonAtomic(filePath, data) {
+function writeJsonAtomic(filePath, data, strict = false) {
     try {
         const tempPath = `${filePath}.tmp.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2, 7)}`;
         fs.writeFileSync(tempPath, JSON.stringify(data, null, 2), 'utf-8');
         fs.renameSync(tempPath, filePath);
     } catch (err) {
-        console.error(`[DataStore] 写入文件失败: ${filePath}`, err);
+        console.error('[DataStore] 写入文件失败:', filePath, err);
+        if (strict) throw err;
     }
 }
 
@@ -251,6 +254,23 @@ class DataStore {
                 }
             }
             if (pruned) {
+                writeJsonAtomic(PERMISSIONS_FILE, permissionsCache);
+            }
+        }
+
+        if (!permissionsCache.studentHomeworkStates || typeof permissionsCache.studentHomeworkStates !== 'object' || Array.isArray(permissionsCache.studentHomeworkStates)) {
+            permissionsCache.studentHomeworkStates = {};
+            writeJsonAtomic(PERMISSIONS_FILE, permissionsCache);
+        } else {
+            const todayKey = getLocalDateKey();
+            let prunedStates = false;
+            for (const [sid, info] of Object.entries(permissionsCache.studentHomeworkStates)) {
+                if (!info || info.dateKey !== todayKey) {
+                    delete permissionsCache.studentHomeworkStates[sid];
+                    prunedStates = true;
+                }
+            }
+            if (prunedStates) {
                 writeJsonAtomic(PERMISSIONS_FILE, permissionsCache);
             }
         }
@@ -404,10 +424,11 @@ class DataStore {
 
     getSafeStudent(student) {
         if (!student) return null;
-        const { passwordHash, ...safe } = student;
+        const { passwordHash, trainingCompleted, ...safe } = student;
         if (safe.pet) {
             safe.pet = this.normalizePetCosmetics(safe.pet);
         }
+        safe.checkedInToday = Boolean(safe.pet?.lastCheckinDate && safe.pet.lastCheckinDate === getLocalDateKey());
         return safe;
     }
 
@@ -469,12 +490,57 @@ class DataStore {
         return studentsCache.find(s => s.username.toLowerCase() === username.toLowerCase().trim()) || null;
     }
 
+    getDataDirectory() { return DATA_DIR; }
+
+    // Keep the reward and the completion marker in the same atomic active-class record.
+    commitTrainingReward(id, challengeId, updater) {
+        const index = studentsCache.findIndex(s => s.id === Number(id));
+        if (index < 0) return null;
+        const original = studentsCache[index];
+        if (Object.hasOwn(original.trainingCompleted || {}, challengeId)) return { student: original, first: false };
+        const student = JSON.parse(JSON.stringify(original));
+        updater(student);
+        const next = studentsCache.slice();
+        next[index] = student;
+        writeJsonAtomic(STUDENTS_FILE, { students: next }, true);
+        studentsCache = next;
+        if (configCache.className) {
+            writeJsonAtomic(getClassFilePath(configCache.className), { className: configCache.className, students: next });
+        }
+        return { student, first: true };
+    }
+
     updateStudent(id, updater) {
         const student = this.getStudentById(id);
         if (!student) return null;
-        updater(student);
-        this.saveStudents();
+        const res = updater(student);
+        if (res !== false) {
+            this.saveStudents();
+        }
         return student;
+    }
+
+    updateStudentsBatch(ids, updater) {
+        if (!Array.isArray(ids) || ids.length === 0) return [];
+        const updated = [];
+        let changed = false;
+        const seen = new Set();
+        for (const rawId of ids) {
+            const numId = Number(rawId);
+            if (!numId || seen.has(numId)) continue;
+            seen.add(numId);
+            const student = this.getStudentById(numId);
+            if (!student) continue;
+            const res = updater(student);
+            if (res !== false) {
+                changed = true;
+            }
+            updated.push(student);
+        }
+        if (changed) {
+            this.saveStudents();
+        }
+        return updated;
     }
 
     resetStudentPassword(id, newPassword = '123') {
@@ -692,6 +758,7 @@ class DataStore {
         }
 
         this.clearAllStudentUnlocks();
+        this.clearAllStudentHomeworkStates();
         this.saveStudents();
         this.addLog('class_switch', `切换当前上课班级为「${nextName}」（共 ${studentsCache.length} 名学生）`, null, null, '教师');
         return { className: nextName, studentCount: studentsCache.length };
@@ -711,6 +778,7 @@ class DataStore {
         }
         if (mode === 'dismissed') {
             permissionsCache.studentUnlocks = {};
+            permissionsCache.studentHomeworkStates = {};
         }
         writeJsonAtomic(PERMISSIONS_FILE, permissionsCache);
         return permissionsCache;
@@ -737,41 +805,139 @@ class DataStore {
         return rec;
     }
 
+    getStudentHomeworkState(studentId) {
+        if (studentId === undefined || studentId === null) return null;
+        const map = permissionsCache.studentHomeworkStates;
+        if (!map || typeof map !== 'object') return null;
+        const key = String(studentId);
+        const rec = map[key];
+        if (!rec) return null;
+        if (rec.dateKey !== getLocalDateKey()) {
+            delete map[key];
+            writeJsonAtomic(PERMISSIONS_FILE, permissionsCache);
+            return null;
+        }
+        return rec;
+    }
+
+    setStudentHomeworkState(studentId, { status, feedback = '', source = 'auto' } = {}) {
+        if (studentId === undefined || studentId === null || !status) return null;
+        if (!permissionsCache.studentHomeworkStates || typeof permissionsCache.studentHomeworkStates !== 'object' || Array.isArray(permissionsCache.studentHomeworkStates)) {
+            permissionsCache.studentHomeworkStates = {};
+        }
+        const key = String(studentId);
+        const record = {
+            studentId: Number(studentId),
+            status: String(status),
+            feedback: String(feedback || ''),
+            source: String(source || 'auto'),
+            dateKey: getLocalDateKey(),
+            updatedAt: new Date().toISOString()
+        };
+        permissionsCache.studentHomeworkStates[key] = record;
+        writeJsonAtomic(PERMISSIONS_FILE, permissionsCache);
+        return record;
+    }
+
+    clearAllStudentHomeworkStates() {
+        const hadAny = permissionsCache.studentHomeworkStates && Object.keys(permissionsCache.studentHomeworkStates).length > 0;
+        permissionsCache.studentHomeworkStates = {};
+        if (hadAny) {
+            writeJsonAtomic(PERMISSIONS_FILE, permissionsCache);
+        }
+        return permissionsCache.studentHomeworkStates;
+    }
+
     grantStudentUnlock(studentId, { level = 'passed', reason = '作业检查通过', source = 'auto' } = {}) {
         if (studentId === undefined || studentId === null) return null;
         if (!permissionsCache.studentUnlocks || typeof permissionsCache.studentUnlocks !== 'object' || Array.isArray(permissionsCache.studentUnlocks)) {
             permissionsCache.studentUnlocks = {};
         }
+        if (!permissionsCache.studentHomeworkStates || typeof permissionsCache.studentHomeworkStates !== 'object' || Array.isArray(permissionsCache.studentHomeworkStates)) {
+            permissionsCache.studentHomeworkStates = {};
+        }
         const key = String(studentId);
         const normalizedLevel = ['excellent', 'good', 'passed'].includes(level) ? level : 'passed';
+        const nowIso = new Date().toISOString();
+        const todayKey = getLocalDateKey();
         const record = {
             studentId: Number(studentId),
-            dateKey: getLocalDateKey(),
+            dateKey: todayKey,
             level: normalizedLevel,
             reason: String(reason || '作业检查通过'),
             source: String(source || 'auto'),
-            unlockedAt: new Date().toISOString()
+            unlockedAt: nowIso
         };
         permissionsCache.studentUnlocks[key] = record;
+        permissionsCache.studentHomeworkStates[key] = {
+            studentId: Number(studentId),
+            status: normalizedLevel,
+            feedback: record.reason,
+            source: record.source,
+            dateKey: todayKey,
+            updatedAt: nowIso
+        };
         writeJsonAtomic(PERMISSIONS_FILE, permissionsCache);
         return record;
     }
 
-    revokeStudentUnlock(studentId) {
+    revokeStudentUnlock(studentId, nextState = null) {
         if (studentId === undefined || studentId === null) return false;
         const map = permissionsCache.studentUnlocks;
-        if (!map || typeof map !== 'object') return false;
         const key = String(studentId);
-        if (!Object.prototype.hasOwnProperty.call(map, key)) return false;
-        delete map[key];
-        writeJsonAtomic(PERMISSIONS_FILE, permissionsCache);
-        return true;
+        let existed = false;
+        if (map && typeof map === 'object' && Object.prototype.hasOwnProperty.call(map, key)) {
+            delete map[key];
+            existed = true;
+        }
+        let stateUpdated = false;
+        if (nextState && typeof nextState === 'object' && nextState.status) {
+            if (!permissionsCache.studentHomeworkStates || typeof permissionsCache.studentHomeworkStates !== 'object' || Array.isArray(permissionsCache.studentHomeworkStates)) {
+                permissionsCache.studentHomeworkStates = {};
+            }
+            permissionsCache.studentHomeworkStates[key] = {
+                studentId: Number(studentId),
+                status: String(nextState.status),
+                feedback: String(nextState.feedback || ''),
+                source: String(nextState.source || 'auto'),
+                dateKey: getLocalDateKey(),
+                updatedAt: new Date().toISOString()
+            };
+            stateUpdated = true;
+        }
+        if (existed || stateUpdated) {
+            writeJsonAtomic(PERMISSIONS_FILE, permissionsCache);
+        }
+        return existed;
     }
 
-    clearAllStudentUnlocks() {
-        const hadAny = permissionsCache.studentUnlocks && Object.keys(permissionsCache.studentUnlocks).length > 0;
+    clearAllStudentUnlocks({ markRevoked = false } = {}) {
+        const currentKeys = permissionsCache.studentUnlocks ? Object.keys(permissionsCache.studentUnlocks) : [];
+        const hadAny = currentKeys.length > 0;
+        let stateChanged = false;
+        if (markRevoked) {
+            if (!permissionsCache.studentHomeworkStates || typeof permissionsCache.studentHomeworkStates !== 'object' || Array.isArray(permissionsCache.studentHomeworkStates)) {
+                permissionsCache.studentHomeworkStates = {};
+            }
+            const todayKey = getLocalDateKey();
+            const nowIso = new Date().toISOString();
+            for (const sid of currentKeys) {
+                permissionsCache.studentHomeworkStates[sid] = {
+                    studentId: Number(sid),
+                    status: 'revoked',
+                    feedback: '老师已结束本次自由活动',
+                    source: 'teacher',
+                    dateKey: todayKey,
+                    updatedAt: nowIso
+                };
+                stateChanged = true;
+            }
+        } else if (permissionsCache.studentHomeworkStates && Object.keys(permissionsCache.studentHomeworkStates).length > 0) {
+            permissionsCache.studentHomeworkStates = {};
+            stateChanged = true;
+        }
         permissionsCache.studentUnlocks = {};
-        if (hadAny) {
+        if (hadAny || stateChanged) {
             writeJsonAtomic(PERMISSIONS_FILE, permissionsCache);
         }
         return permissionsCache.studentUnlocks;
@@ -950,11 +1116,12 @@ class DataStore {
         return logsCache;
     }
 
-    addLog(type, detail, studentId = null, studentName = null, operator = '系统', meta = null) {
+    buildLogEntry(type, detail, studentId = null, studentName = null, operator = '系统', meta = null) {
+        const now = new Date();
         const entry = {
-            id: `log_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
-            time: new Date().toLocaleTimeString('zh-CN', { hour12: false }),
-            fullTime: new Date().toISOString(),
+            id: `log_${now.getTime()}_${Math.random().toString(36).substring(2, 6)}`,
+            time: now.toLocaleTimeString('zh-CN', { hour12: false }),
+            fullTime: now.toISOString(),
             type,
             detail,
             studentId,
@@ -970,14 +1137,46 @@ class DataStore {
             }
             entry.meta = meta;
         }
-        logsCache.unshift(entry);
-        if (logsCache.length > ACTIVE_LOG_LIMIT) {
+        return entry;
+    }
+
+    flushLogOverflowIfNeeded() {
+        if (logsCache.length > ACTIVE_LOG_LIMIT + ACTIVE_LOG_ARCHIVE_BATCH) {
             const overflow = logsCache.slice(ACTIVE_LOG_LIMIT);
             this.archiveOverflowLogs(overflow);
             logsCache = logsCache.slice(0, ACTIVE_LOG_LIMIT);
         }
+    }
+
+    addLog(type, detail, studentId = null, studentName = null, operator = '系统', meta = null) {
+        const entry = this.buildLogEntry(type, detail, studentId, studentName, operator, meta);
+        logsCache.unshift(entry);
+        this.flushLogOverflowIfNeeded();
         writeJsonAtomic(LOGS_FILE, { logs: logsCache });
         return entry;
+    }
+
+    addLogsBatch(items = []) {
+        if (!Array.isArray(items) || items.length === 0) return [];
+        const entries = [];
+        for (const item of items) {
+            if (!item || !item.type) continue;
+            entries.push(this.buildLogEntry(
+                item.type,
+                item.detail,
+                item.studentId ?? null,
+                item.studentName ?? null,
+                item.operator ?? '系统',
+                item.meta ?? null
+            ));
+        }
+        if (entries.length === 0) return [];
+        for (let i = 0; i < entries.length; i++) {
+            logsCache.unshift(entries[i]);
+        }
+        this.flushLogOverflowIfNeeded();
+        writeJsonAtomic(LOGS_FILE, { logs: logsCache });
+        return entries;
     }
 
     getLogById(logId) {
