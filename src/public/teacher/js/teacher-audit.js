@@ -52,12 +52,12 @@ Object.assign(TeacherApp.prototype, {
                         ${window.PetRenderer.renderSvg(comp.skinId, comp.accessories, comp.colorHue, 90)}
                     </div>
                     <div class="outfit-detail-box">
-                        <div style="font-weight:800; font-size:15px; color:var(--text-main);">${o.name}</div>
+                        <div style="font-weight:800; font-size:15px; color:var(--text-main);">${this.escapeHtml(o.name)}</div>
                         <div style="font-size:12px; color:var(--text-muted);">
-                            作者: <strong>${o.authorName}</strong> (${o.authorUsername}) · 提交时间: ${new Date(o.publishedAt).toLocaleTimeString()}
+                            作者: <strong>${this.escapeHtml(o.authorName)}</strong> (${this.escapeHtml(o.authorUsername)}) · 提交时间: ${new Date(o.publishedAt).toLocaleTimeString()}
                         </div>
                         <div class="ai-badge">
-                            🤖 AI预审: ${aiResult.reason || '合规'} (${aiResult.score || 90}分)
+                            🤖 AI预审: ${this.escapeHtml(aiResult.reason || '合规')} (${aiResult.score || 90}分)
                         </div>
                         <div style="display:flex; gap:8px; margin-top:8px;">
                             <button class="score-btn btn-plus" onclick="window.teacherApp.submitOutfitReview('${o.id}', 'approve')">
@@ -388,8 +388,8 @@ Object.assign(TeacherApp.prototype, {
         if (descEl && data.board) {
             const extra = data.gradeInfo
                 ? `<span>同年级共 ${data.gradeInfo.classCount} 个班参与排行</span>`
-                : (activeId === 'darkhorse' ? `<span>当前冲刺周期：${data.currentPeriodKey}</span>` : '');
-            descEl.innerHTML = `<span>${data.board.icon} ${data.board.desc}（展示前 10 名）</span>${extra}`;
+                : (activeId === 'darkhorse' ? `<span>当前冲刺周期：${this.escapeHtml(data.currentPeriodKey)}</span>` : '');
+            descEl.innerHTML = `<span>${data.board.icon} ${this.escapeHtml(data.board.desc)}（展示前 10 名）</span>${extra}`;
         }
 
         const topList = Array.isArray(data.topList) ? data.topList : [];
@@ -410,9 +410,9 @@ Object.assign(TeacherApp.prototype, {
                 ? `<span class="rank-badge" style="background:${row.rankInfo.bg}; color:${row.rankInfo.color};">${row.rankInfo.icon} ${row.rankInfo.name}</span>`
                 : '';
             const ribbonsHtml = Array.isArray(row.honorBadges) && row.honorBadges.length > 0
-                ? row.honorBadges.slice(0, 2).map(b => `<span class="honor-ribbon top-${b.rank}">${b.label}</span>`).join('')
+                ? row.honorBadges.slice(0, 2).map(b => `<span class="honor-ribbon top-${b.rank}">${this.escapeHtml(b.label)}</span>`).join('')
                 : '';
-            const classTag = row.className ? `<span style="font-size:11px; color:#64748B;">[${row.className}]</span>` : '';
+            const classTag = row.className ? `<span style="font-size:11px; color:#64748B;">[${this.escapeHtml(row.className)}]</span>` : '';
             const topClass = row.rank <= 3 ? `lb-top-${row.rank}` : '';
 
             return `
@@ -423,7 +423,7 @@ Object.assign(TeacherApp.prototype, {
                     </div>
                     <div class="lb-info">
                         <div class="lb-name-line">
-                            <span class="card-name" style="max-width:none;">${row.displayName}</span>
+                            <span class="card-name" style="max-width:none;">${this.escapeHtml(row.displayName)}</span>
                             ${classTag}
                             ${rankHtml}
                             ${titleHtml}

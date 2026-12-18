@@ -17,7 +17,7 @@ Object.assign(TeacherApp.prototype, {
             ? `<span class="rank-badge" style="background:${student.rankInfo.bg}; color:${student.rankInfo.color};">${student.rankInfo.icon} ${student.rankInfo.name}</span>`
             : '';
         const ribbonsHtml = Array.isArray(student.honorBadges) && student.honorBadges.length > 0
-            ? `<div class="honor-ribbons">${student.honorBadges.slice(0, 2).map(b => `<span class="honor-ribbon top-${b.rank}">${b.label}</span>`).join('')}</div>`
+            ? `<div class="honor-ribbons">${student.honorBadges.slice(0, 2).map(b => `<span class="honor-ribbon top-${b.rank}">${this.escapeHtml(b.label)}</span>`).join('')}</div>`
             : '';
         const unlock = student.homeworkUnlock;
         const hwUnlockHtml = unlock
@@ -40,8 +40,8 @@ Object.assign(TeacherApp.prototype, {
                  onclick="window.teacherApp.toggleSelectStudent(${student.id}, event)"
                  ondblclick="window.teacherApp.openSingleStudentModal(${student.id}, event)">
                 <div class="card-top">
-                    <span class="card-no">${student.username}</span>
-                    <span class="card-name" title="${student.displayName}">${student.displayName.replace(/^\d+号\s*/, '')}</span>
+                    <span class="card-no">${this.escapeHtml(student.username)}</span>
+                    <span class="card-name" title="${this.escapeHtml(student.displayName)}">${this.escapeHtml(String(student.displayName || '').replace(/^\d+号\s*/, ''))}</span>
                     <span class="card-lvl">Lv.${lv}</span>
                 </div>
 

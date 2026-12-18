@@ -71,14 +71,14 @@ Object.assign(StudentApp.prototype, {
                     ? `<span class="rank-badge" style="background:${c.rankInfo.bg}; color:${c.rankInfo.color};">${c.rankInfo.icon} ${c.rankInfo.name}</span>`
                     : '';
                 const ribbonsHtml = Array.isArray(c.honorBadges) && c.honorBadges.length > 0
-                    ? `<div class="honor-ribbons">${c.honorBadges.map(b => `<span class="honor-ribbon top-${b.rank}">${b.label}</span>`).join('')}</div>`
+                    ? `<div class="honor-ribbons">${c.honorBadges.map(b => `<span class="honor-ribbon top-${b.rank}">${this.escapeHtml(b.label)}</span>`).join('')}</div>`
                     : '';
                 html += `
                     <div class="plaza-card frame-${frameId}">
                         <div class="plaza-pet-box" style="background-image: linear-gradient(rgba(255,255,255,0.16), rgba(255,255,255,0.16)), url('${sceneInfo.bgUrl}'); background-size: cover; background-position: center; border-radius: 14px;">
                             ${window.PetRenderer.renderSvg(pet.currentSkin, pet.accessories, pet.colorHue, 100, this.getPetRenderOptions(pet, { level: pet.level || 1 }))}
                         </div>
-                        <div class="plaza-card-name" style="font-weight:800; font-size:15px;">${c.displayName}</div>
+                        <div class="plaza-card-name" style="font-weight:800; font-size:15px;">${this.escapeHtml(c.displayName)}</div>
                         <div style="display:flex; flex-wrap:wrap; justify-content:center; gap:4px;">${rankHtml}${titleHtml}${c.activeSet ? `<span class="set-bonus-badge" style="background:${c.activeSet.bg}; color:${c.activeSet.color};">${c.activeSet.icon} ${c.activeSet.badgeText}</span>` : ''}</div>
                         ${ribbonsHtml}
                         <div style="font-size:12px; color:var(--ink-sub);">
@@ -204,13 +204,13 @@ Object.assign(StudentApp.prototype, {
                         <div class="plaza-pet-box">
                             ${window.PetRenderer.renderSvg(comp.skinId, comp.accessories, comp.colorHue, 105)}
                         </div>
-                        <div style="font-weight:800; font-size:15px;">${o.name}</div>
+                        <div style="font-weight:800; font-size:15px;">${this.escapeHtml(o.name)}</div>
                         <div style="font-size:12px; color:var(--ink-sub);">
-                            设计师: <strong>${o.authorName}</strong>
+                            设计师: <strong>${this.escapeHtml(o.authorName)}</strong>
                         </div>
                         <div style="display:flex; justify-content:space-between; width:100%; align-items:center; margin-top:6px;">
                             <span style="font-size:12px; font-weight:800; color:#D97706;">❤️ ${o.likes || 0} 赞</span>
-                            <button class="btn-like" onclick="window.studentApp.likeOutfit('${o.id}')" ${hasLiked ? 'disabled style="opacity:0.55;"' : ''}>
+                            <button class="btn-like" onclick="window.studentApp.likeOutfit('${this.escapeHtml(o.id)}')" ${hasLiked ? 'disabled style="opacity:0.55;"' : ''}>
                                 ${hasLiked ? '已赞赏' : '👍 赞赏(+2币)'}
                             </button>
                         </div>
@@ -296,8 +296,8 @@ Object.assign(StudentApp.prototype, {
             if (descEl && data.board) {
                 const extra = data.gradeInfo
                     ? `<span>覆盖同年级 ${data.gradeInfo.classCount} 个班级</span>`
-                    : (activeId === 'darkhorse' ? `<span>当前冲刺周期：${data.currentPeriodKey}</span>` : '');
-                descEl.innerHTML = `<span>${data.board.icon} ${data.board.desc}</span>${extra}`;
+                    : (activeId === 'darkhorse' ? `<span>当前冲刺周期：${this.escapeHtml(data.currentPeriodKey)}</span>` : '');
+                descEl.innerHTML = `<span>${data.board.icon} ${this.escapeHtml(data.board.desc)}</span>${extra}`;
             }
 
             const topList = Array.isArray(data.topList) ? data.topList : [];
@@ -316,9 +316,9 @@ Object.assign(StudentApp.prototype, {
                         ? `<span class="rank-badge" style="background:${row.rankInfo.bg}; color:${row.rankInfo.color};">${row.rankInfo.icon} ${row.rankInfo.name}</span>`
                         : '';
                     const ribbonsHtml = Array.isArray(row.honorBadges) && row.honorBadges.length > 0
-                        ? row.honorBadges.slice(0, 2).map(b => `<span class="honor-ribbon top-${b.rank}">${b.label}</span>`).join('')
+                        ? row.honorBadges.slice(0, 2).map(b => `<span class="honor-ribbon top-${b.rank}">${this.escapeHtml(b.label)}</span>`).join('')
                         : '';
-                    const classTag = row.className ? `<span style="font-size:11px; color:#64748B;">[${row.className}]</span>` : '';
+                    const classTag = row.className ? `<span style="font-size:11px; color:#64748B;">[${this.escapeHtml(row.className)}]</span>` : '';
                     const topClass = row.rank <= 3 ? `lb-top-${row.rank}` : '';
 
                     return `
@@ -329,7 +329,7 @@ Object.assign(StudentApp.prototype, {
                             </div>
                             <div class="lb-info">
                                 <div class="lb-name-line">
-                                    <span class="card-name" style="max-width:none;">${row.displayName}</span>
+                                    <span class="card-name" style="max-width:none;">${this.escapeHtml(row.displayName)}</span>
                                     ${classTag}
                                     ${rankHtml}
                                     ${titleHtml}

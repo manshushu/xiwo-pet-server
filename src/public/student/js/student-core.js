@@ -755,8 +755,8 @@ class StudentApp {
             logs.forEach(l => {
                 html += `
                     <div style="background:#FFFFFF; border:2px solid var(--border-soft); padding:10px 14px; border-radius:12px; display:flex; justify-content:space-between; align-items:center;">
-                        <span style="font-size:13px; font-weight:600;">${l.detail}</span>
-                        <span style="font-size:11px; font-weight:700; color:#D97706;">${l.time}</span>
+                        <span style="font-size:13px; font-weight:600;">${this.escapeHtml(l.detail)}</span>
+                        <span style="font-size:11px; font-weight:700; color:#D97706;">${this.escapeHtml(l.time)}</span>
                     </div>
                 `;
             });
@@ -840,6 +840,15 @@ class StudentApp {
     }
 
     // ── 多维荣耀排行榜（仅渲染教师开放榜单 + Top 10 + 个人排名） ────
+
+    escapeHtml(str) {
+        return String(str ?? '')
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
 
     openModal(id) {
         const el = document.getElementById(id);

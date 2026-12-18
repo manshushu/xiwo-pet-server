@@ -83,9 +83,9 @@ test('student app.html loads modular StudentApp scripts with full method parity'
         prefix: '/student/js/',
         className: 'StudentApp'
     });
-    assert.equal(methods.length, 113);
+    assert.equal(methods.length, 114);
     for (const expected of [
-        'init', 'checkAuth', 'updateUi', 'renderOwnCourtyard', 'handleDailyCheckin',
+        'init', 'checkAuth', 'escapeHtml', 'updateUi', 'renderOwnCourtyard', 'handleDailyCheckin',
         'openBackgroundShop', 'renderWardrobePreview', 'openOutfitEditor', 'exportPetToMindPlus',
         'openPlaza', 'handleVisitInteract', 'openLeaderboardModal'
     ]) {
@@ -106,5 +106,29 @@ test('teacher index.html loads modular TeacherApp scripts with full method parit
         'openTeacherLeaderboard', 'fetchPwdResetQueue', 'approvePwdReset'
     ]) {
         assert.ok(methods.includes(expected), `TeacherApp 缺少方法 ${expected}`);
+    }
+});
+
+test('StudentApp and TeacherApp escapeHtml sanitize HTML special characters', () => {
+    const sample = `<img src=x onerror="alert('xss')"> & "test"`;
+    const expected = '&lt;img src=x onerror=&quot;alert(&#39;xss&#39;)&quot;&gt; &amp; &quot;test&quot;';
+
+    for (const cfg of [
+        { htmlRel: 'student/app.html', prefix: '/student/js/', className: 'StudentApp' },
+        { htmlRel: 'teacher/index.html', prefix: '/teacher/js/', className: 'TeacherApp' }
+    ]) {
+        const htmlPath = path.join(PUBLIC_DIR, cfg.htmlRel);
+        const scripts = extractScriptPaths(htmlPath, cfg.prefix).filter(s => !s.endsWith('/student.js') && !s.endsWith('/teacher.js'));
+        const ctx = vm.createContext({
+            window: {},
+            document: { title: '' },
+            localStorage: { getItem: () => null, setItem: () => {} }
+        });
+        for (const srcUrl of scripts) {
+            const code = fs.readFileSync(path.join(PUBLIC_DIR, srcUrl.replace(/^\//, '')), 'utf8');
+            vm.runInContext(code, ctx, { filename: srcUrl });
+        }
+        const escaped = vm.runInContext(`${cfg.className}.prototype.escapeHtml(${JSON.stringify(sample)})`, ctx);
+        assert.equal(escaped, expected);
     }
 });

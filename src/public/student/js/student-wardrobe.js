@@ -291,7 +291,7 @@ Object.assign(StudentApp.prototype, {
             if (p) {
                 return `
                     <div class="preset-slot-card">
-                        <div class="preset-slot-name" title="${p.name}">${p.name}</div>
+                        <div class="preset-slot-name" title="${this.escapeHtml(p.name)}">${this.escapeHtml(p.name)}</div>
                         <div class="preset-slot-btns">
                             <button type="button" class="preset-mini-btn" onclick="window.studentApp.handlePresetSlot(${idx}, 'apply')">穿戴</button>
                             <button type="button" class="preset-mini-btn save" onclick="window.studentApp.handlePresetSlot(${idx}, 'save')">覆盖</button>
