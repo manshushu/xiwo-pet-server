@@ -142,7 +142,7 @@ router.post('/submit', async (req, res) => {
         { ip: getClientIp(req), deviceId: getClientDeviceId(req), outfitId: newOutfit.id, outfitName: newOutfit.name }
     );
 
-    broadcaster.broadcastClassState();
+    broadcaster.broadcastStudentUpdate(student.id);
     // 通知教师端有新装扮待审
     const pendingCount = dataStore.getPendingOutfits().length;
     broadcaster.broadcastToTeachers('pending_outfits_count', { count: pendingCount, latestName: newOutfit.name });

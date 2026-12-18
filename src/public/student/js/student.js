@@ -32,6 +32,10 @@ class StudentApp {
         this.actionCooldownUntil = 0;
         this.actionCooldownTimer = null;
         this.remainingSeconds = null;
+        this.homeworkState = null;
+        this.hasWsConnectedOnce = false;
+        this.wsDisconnected = false;
+        this.wsReconnectTimer = null;
 
         this.init();
     }
@@ -52,7 +56,7 @@ class StudentApp {
                 window.location.replace('/student/login.html');
                 return;
             }
-            this.student = data.student;
+            this.applyStudentUpdate(data.student);
             this.mustChangePassword = Boolean(data.mustChangePassword);
             await this.fetchMe();
             if (this.mustChangePassword) {
@@ -63,14 +67,39 @@ class StudentApp {
         }
     }
 
+    getLocalDateKey() {
+        const d = new Date();
+        const y = d.getFullYear();
+        const m = String(d.getMonth() + 1).padStart(2, '0');
+        const day = String(d.getDate()).padStart(2, '0');
+        return `${y}-${m}-${day}`;
+    }
+
+    applyStudentUpdate(nextStudent) {
+        if (!nextStudent) return;
+        const prev = this.student || {};
+        const merged = {
+            ...prev,
+            ...nextStudent,
+            pet: nextStudent.pet ? { ...(prev.pet || {}), ...nextStudent.pet } : prev.pet
+        };
+        if (typeof nextStudent.checkedInToday === 'boolean') {
+            merged.checkedInToday = nextStudent.checkedInToday;
+        } else {
+            merged.checkedInToday = Boolean(merged.pet?.lastCheckinDate && merged.pet.lastCheckinDate === this.getLocalDateKey());
+        }
+        this.student = merged;
+    }
+
     async fetchMe() {
         try {
             const res = await fetch('/api/student/me');
             const data = await res.json();
             if (data.success) {
-                this.student = data.student;
+                this.applyStudentUpdate(data.student);
                 this.permissions = data.permissions || {};
                 this.personalUnlock = data.personalUnlock || data.student?.personalUnlock || null;
+                this.homeworkState = data.homeworkState || null;
                 if (data.config) this.config = data.config;
                 this.updateUi();
                 this.notifyMilestoneUnlocks(data.newlyUnlocked);
@@ -171,7 +200,7 @@ class StudentApp {
         const level = pet.level !== undefined && pet.level !== null ? Number(pet.level) : 1;
         const currentSkinCfg = this.getSkinConfig(pet.currentSkin || 'default_cat');
         const sceneInfo = this.resolvePetScene(pet);
-        const stageName = level <= 0 ? '神秘宠物蛋' : this.getSkinStageName(currentSkinCfg, level);
+        const stageName = level <= 0 ? `${currentSkinCfg.name}（孵化中）` : this.getSkinStageName(currentSkinCfg, level);
 
         // 顶部个人信息与物种图标
         document.getElementById('user-display-name').textContent = this.student.displayName;
@@ -222,6 +251,35 @@ class StudentApp {
             nextRoundBtn.style.display = level >= 10 ? 'inline-flex' : 'none';
         }
 
+        // 庭院经验与孵化进度条
+        const exp = Number(pet.exp) || 0;
+        const growthTitle = document.getElementById('pet-growth-title');
+        const expText = document.getElementById('pet-exp-text');
+        const expFill = document.getElementById('pet-exp-fill');
+        if (growthTitle && expText && expFill) {
+            if (level <= 0) {
+                const reqExp = 30;
+                const pct = Math.min(100, Math.max(0, Math.round((exp / reqExp) * 100)));
+                const remain = Math.max(0, reqExp - exp);
+                growthTitle.textContent = `🥚 ${currentSkinCfg.name} · 孵化中`;
+                expText.textContent = remain > 0
+                    ? `孵化进度 ${exp} / ${reqExp} · 还差 ${remain} 经验孵化（签到/作业/喂食可得）`
+                    : `孵化进度 ${exp} / ${reqExp} · 即将破壳！`;
+                expFill.style.width = `${pct}%`;
+            } else if (level >= 10) {
+                growthTitle.textContent = `👑 ${currentSkinCfg.name} · Lv.10 满级神话`;
+                expText.textContent = '已达最高等级！可开启下一周目领养新伙伴';
+                expFill.style.width = '100%';
+            } else {
+                const reqExp = level * 100;
+                const pct = Math.min(100, Math.max(0, Math.round((exp / reqExp) * 100)));
+                const remain = Math.max(0, reqExp - exp);
+                growthTitle.textContent = `⭐ ${stageName} · Lv.${level}`;
+                expText.textContent = `成长经验 ${exp} / ${reqExp} · 还差 ${remain} 点升级`;
+                expFill.style.width = `${pct}%`;
+            }
+        }
+
         // 饱腹度
         const fullness = pet.fullness ?? 80;
         document.getElementById('stat-fullness-text').textContent = `${fullness}%`;
@@ -252,7 +310,7 @@ class StudentApp {
         const level = pet.level !== undefined && pet.level !== null ? Number(pet.level) : 1;
         const skinCfg = this.getSkinConfig(pet.currentSkin || 'default_cat');
         const sceneInfo = this.resolvePetScene(pet);
-        const stageName = level <= 0 ? '神秘宠物蛋' : this.getSkinStageName(skinCfg, level);
+        const stageName = level <= 0 ? `${skinCfg.name}（孵化中）` : this.getSkinStageName(skinCfg, level);
 
         // 切换专属庭院背景图与3槽摆件
         const bgEl = document.getElementById('courtyard-bg');
@@ -462,9 +520,21 @@ class StudentApp {
         const btnExport = document.getElementById('btn-action-export');
 
         if (mode === 'class') {
-            banner.classList.add('mode-class');
-            icon.textContent = '📚';
-            text.textContent = '上课专注模式进行中：宠物正在乖巧伴读，提交合格作业即可解锁自由活动！';
+            const hwStatus = this.homeworkState?.status;
+            if (hwStatus === 'rejected') {
+                banner.classList.add('mode-warning');
+                icon.textContent = '⚠️';
+                const fb = this.homeworkState?.feedback ? `：${this.homeworkState.feedback}` : '';
+                text.textContent = `作业还需要修改${fb}，修改并重新提交合格后即可自由活动！`;
+            } else if (hwStatus === 'revoked') {
+                banner.classList.add('mode-class');
+                icon.textContent = '📚';
+                text.textContent = '老师已结束本次自由活动，请回到课堂认真听讲！';
+            } else {
+                banner.classList.add('mode-class');
+                icon.textContent = '📚';
+                text.textContent = '上课专注模式进行中：完成并提交合格作业即可解锁自由活动！';
+            }
             if (btnTouch) btnTouch.disabled = true;
             if (btnFeed) btnFeed.disabled = true;
             if (btnCloset) btnCloset.disabled = true;
@@ -567,6 +637,12 @@ class StudentApp {
             if (btnTouch) btnTouch.disabled = true;
             if (btnFeed) btnFeed.disabled = true;
         }
+
+        if (this.wsDisconnected) {
+            banner.classList.add('mode-warning');
+            icon.textContent = '🔌';
+            text.textContent = `${text.textContent}（与服务器连接已断开，正在自动重连...）`;
+        }
     }
 
     startCountdown(seconds) {
@@ -610,9 +686,24 @@ class StudentApp {
     // ── WebSocket 实时联动 ────────────────────────────────────
     initWebSocket() {
         if (!this.student) return;
+        if (this.wsReconnectTimer) {
+            clearTimeout(this.wsReconnectTimer);
+            this.wsReconnectTimer = null;
+        }
         const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
         const wsUrl = `${protocol}//${location.host}/ws?role=student&studentId=${this.student.id}`;
         this.ws = new WebSocket(wsUrl);
+
+        this.ws.onopen = () => {
+            const isReconnect = this.hasWsConnectedOnce;
+            this.hasWsConnectedOnce = true;
+            this.wsDisconnected = false;
+            if (isReconnect) {
+                this.fetchMe().then(() => {
+                    this.triggerBubble('🔌 已重新连上课堂服务器，状态已同步！');
+                });
+            }
+        };
 
         this.ws.onmessage = (event) => {
             try {
@@ -624,7 +715,9 @@ class StudentApp {
         };
 
         this.ws.onclose = () => {
-            setTimeout(() => this.initWebSocket(), 3000);
+            this.wsDisconnected = true;
+            this.updateModeBanner();
+            this.wsReconnectTimer = setTimeout(() => this.initWebSocket(), 3000);
         };
     }
 
@@ -647,6 +740,9 @@ class StudentApp {
             this.personalUnlock = data?.unlocked
                 ? (data.unlock || { level: data.level || 'passed', reason: data.feedback || '' })
                 : null;
+            this.homeworkState = data?.unlocked
+                ? { status: data.level || 'passed', feedback: data.feedback || '' }
+                : { status: data?.level || 'revoked', feedback: data?.feedback || '' };
             if (!data?.unlocked && this.getEffectiveMode() === 'class' && this.visitingHost) {
                 this.exitVisitMode();
             }
@@ -674,13 +770,23 @@ class StudentApp {
                 this.student.pet.coins = data.coins;
                 this.student.pet.fullness = data.fullness;
                 this.student.pet.level = data.level;
+                if (typeof data.exp === 'number') {
+                    this.student.pet.exp = data.exp;
+                }
                 if (data.deltaCoins > 0) this.student.pet.isCracked = false;
                 this.updateUi();
 
                 if (data.deltaCoins > 0) {
-                    this.triggerBubble(`🎉 老师奖励 +${data.deltaCoins} 课堂币 (${data.reason})`);
-                    this.triggerPetJump();
-                    this.playAudioReward();
+                    const src = data.source || '';
+                    const isSelfTriggered = src === 'checkin' || src === 'self' || data.reason === '每日签到';
+                    if (!isSelfTriggered) {
+                        const isHomework = src === 'homework' || String(data.reason || '').includes('作业');
+                        const isSystemOrSocial = src === 'system' || src === 'social';
+                        const prefix = isHomework ? '🎉 作业奖励' : (isSystemOrSocial ? '🎁 获得' : '🎉 老师奖励');
+                        this.triggerBubble(`${prefix} +${data.deltaCoins} 课堂币 (${data.reason})`);
+                        this.triggerPetJump();
+                        this.playAudioReward();
+                    }
                 }
                 if (data.level > oldLevel) {
                     this.triggerBubble(`🌟 恭喜升级到 Lv.${data.level}！`);
@@ -735,7 +841,7 @@ class StudentApp {
             const res = await fetch('/api/student/checkin', { method: 'POST' });
             const data = await res.json();
             if (data.success) {
-                this.student = data.student;
+                this.applyStudentUpdate(data.student);
                 this.updateUi();
                 this.playAudioReward();
                 this.triggerBubble('📅 每日签到成功！+10💰 +10成长值');
@@ -876,7 +982,7 @@ class StudentApp {
 
             // 触发食物抛物线飞向宠物当前庭院位置动画
             this.launchFoodProjectile(foodCfg.icon, () => {
-                this.student = data.student;
+                this.applyStudentUpdate(data.student);
                 this.updateUi();
 
                 const wrap = document.getElementById('pet-hero-wrap');
@@ -1032,7 +1138,7 @@ class StudentApp {
                 alert(data.message || '抽蛋失败');
                 return;
             }
-            this.student = data.student;
+            this.applyStudentUpdate(data.student);
             this.playAudioReward();
             if (data.autoConfirmed) {
                 this.closeModal('modal-starter-adopt');
@@ -1051,7 +1157,7 @@ class StudentApp {
             const res = await fetch('/api/student/starter/confirm', { method: 'POST' });
             const data = await res.json();
             if (data.success) {
-                this.student = data.student;
+                this.applyStudentUpdate(data.student);
                 this.closeModal('modal-starter-adopt');
                 this.playAudioReward();
                 this.updateUi();
@@ -1150,7 +1256,7 @@ class StudentApp {
             const res = await fetch('/api/student/pet/next-round', { method: 'POST' });
             const data = await res.json();
             if (data.success) {
-                this.student = data.student;
+                this.applyStudentUpdate(data.student);
                 this.updateUi();
             } else {
                 alert(data.message || '开启下一轮失败');
@@ -1169,12 +1275,12 @@ class StudentApp {
             });
             const data = await res.json();
             if (data.success) {
-                this.student = data.student;
+                this.applyStudentUpdate(data.student);
                 this.closeModal('modal-starter-adopt');
                 this.playAudioReward();
                 this.updateUi();
                 const cfg = this.getSkinConfig(skinId);
-                this.triggerBubble(`太棒啦！${cfg.name}加入庭院啦，加油升级解锁下一阶进化吧！`);
+                this.triggerBubble(`太棒啦！${cfg.name}的宠物蛋加入庭院啦，攒够 30 经验就能破壳孵化！`);
                 this.triggerPetJump();
             } else {
                 alert(data.message || '领养失败');
@@ -1269,7 +1375,7 @@ class StudentApp {
             });
             const data = await res.json();
             if (data.success) {
-                this.student = data.student;
+                this.applyStudentUpdate(data.student);
                 this.exitVisitMode();
                 this.updateUi();
                 this.openSkinCloset();
@@ -1537,12 +1643,40 @@ class StudentApp {
         const meta = this.getWardrobeCategoryMeta(cat);
         if (!meta) return;
         const d = this.wardrobeDraft || {};
-        const myLevel = Number(pet.level) || 1;
+        const myLevel = Number(pet.level) || 0;
+        const myCoins = Number(pet.coins) || 0;
         const isStarter = Boolean(window.PetRenderer?.isStarterSpecies?.(pet.currentSkin));
         let list = meta.catalog.filter(item => activeStyle === 'all' || !item.style || item.style === activeStyle);
-        if (cat === 'themeSkin' && isStarter) {
-            list = list.slice().sort((a, b) => (a.forSpecies === pet.currentSkin ? -1 : 1) - (b.forSpecies === pet.currentSkin ? -1 : 1));
-        }
+
+        const getSortTier = (item) => {
+            const isOwned = (item.price === 0 && item.unlockType !== 'milestone') || meta.unlocked.includes(item.id);
+            const isEquipped = pet[meta.draftKey] === item.id;
+            const reqLv = Number(item.reqLevel) || 1;
+            const levelLocked = reqLv > 1 && reqLv > myLevel;
+            const speciesMismatch = cat === 'themeSkin' && item.forSpecies && item.forSpecies !== pet.currentSkin;
+            if (isEquipped) return 0;
+            if (isOwned) return 1;
+            if (!levelLocked && !speciesMismatch && item.unlockType !== 'milestone') {
+                return myCoins >= (Number(item.price) || 0) ? 2 : 3;
+            }
+            return 4;
+        };
+
+        list = list.slice().sort((a, b) => {
+            const ta = getSortTier(a);
+            const tb = getSortTier(b);
+            if (ta !== tb) return ta - tb;
+            if (ta === 2 || ta === 3) {
+                return (Number(a.price) || 0) - (Number(b.price) || 0);
+            }
+            if (ta === 4) {
+                const sa = (cat === 'themeSkin' && a.forSpecies === pet.currentSkin) ? 0 : 1;
+                const sb = (cat === 'themeSkin' && b.forSpecies === pet.currentSkin) ? 0 : 1;
+                if (sa !== sb) return sa - sb;
+                return (Number(a.reqLevel) || 1) - (Number(b.reqLevel) || 1);
+            }
+            return 0;
+        });
 
         let extraHtml = '';
         if (cat === 'themeSkin' && !isStarter) {
@@ -1763,7 +1897,7 @@ class StudentApp {
             });
             const data = await res.json();
             if (data.success && data.student) {
-                this.student = data.student;
+                this.applyStudentUpdate(data.student);
                 if (category === 'yardDecor') {
                     const item = (window.YARD_DECOR_CATALOG || []).find(x => x.id === itemId);
                     if (item && this.wardrobeDraft?.yardDecor) this.wardrobeDraft.yardDecor[item.slot] = itemId;
@@ -1799,7 +1933,7 @@ class StudentApp {
             });
             const data = await res.json();
             if (data.success && data.student) {
-                this.student = data.student;
+                this.applyStudentUpdate(data.student);
                 this.playAudioReward();
                 this.updateUi();
                 this.closeModal('modal-bg-shop');
@@ -1824,7 +1958,7 @@ class StudentApp {
             });
             const data = await res.json();
             if (data.success && data.student) {
-                this.student = data.student;
+                this.applyStudentUpdate(data.student);
                 if (action === 'apply') {
                     this.resetWardrobeDraft();
                     this.playAudioReward();
@@ -1845,7 +1979,7 @@ class StudentApp {
             const res = await fetch('/api/student/gacha/draw', { method: 'POST', headers: { 'Content-Type': 'application/json' } });
             const data = await res.json();
             if (data.success && data.student) {
-                this.student = data.student;
+                this.applyStudentUpdate(data.student);
                 const prefix = data.usedTicket ? '🎟️ 使用免费盲盒券！' : '🎲 ';
                 this.lastGachaResult = data.isDuplicate
                     ? `${prefix}抽到重复「${data.reward.icon} ${data.reward.name}」，自动返还 +${data.refundCoins}💰 并获得 +${data.shardsGained}🧩 幸运碎片！`
@@ -1870,7 +2004,7 @@ class StudentApp {
             });
             const data = await res.json();
             if (data.success && data.student) {
-                this.student = data.student;
+                this.applyStudentUpdate(data.student);
                 this.lastGachaResult = '🧩 幸运碎片兑换成功！快去对应分类试穿佩戴吧~';
                 this.playAudioReward();
                 this.updateUi();
@@ -1911,7 +2045,7 @@ class StudentApp {
 
     switchRulesPoster(guideKey = 'score') {
         const map = {
-            score: '/shared/assets/score_rules_poster.png',
+            score: '/shared/assets/score_rules_poster.png?v=251',
             wardrobe: '/shared/assets/guides/guide_01_wardrobe.png',
             sets: '/shared/assets/guides/guide_02_sets_gacha.png',
             yard: '/shared/assets/guides/guide_03_yard_social.png'
@@ -1953,7 +2087,7 @@ class StudentApp {
             });
             const data = await res.json();
             if (data.success) {
-                this.student = data.student;
+                this.applyStudentUpdate(data.student);
                 this.updateUi();
                 this.renderBackgroundShop();
                 this.playAudioReward();
@@ -1996,7 +2130,7 @@ class StudentApp {
             });
             const data = await res.json();
             if (data.success) {
-                this.student = data.student;
+                this.applyStudentUpdate(data.student);
                 this.exitVisitMode();
                 this.updateUi();
                 this.renderBackgroundShop();
@@ -2229,7 +2363,7 @@ class StudentApp {
             });
             const data = await res.json();
             if (data.success) {
-                this.student = data.student;
+                this.applyStudentUpdate(data.student);
                 const sameSlotIds = (window.ACCESSORIES_CATALOG || [])
                     .filter(a => a.slot === acc.slot)
                     .map(a => a.id);
@@ -2376,7 +2510,7 @@ class StudentApp {
 
             if (data.success) {
                 if (data.student) {
-                    this.student = data.student;
+                    this.applyStudentUpdate(data.student);
                     this.updateUi();
                 } else {
                     await this.fetchMe();
@@ -2601,7 +2735,7 @@ class StudentApp {
                 return;
             }
 
-            this.student = data.student;
+            this.applyStudentUpdate(data.student);
             this.visitingHost = data.targetStudent;
 
             const hostWrap = document.getElementById('pet-hero-wrap');

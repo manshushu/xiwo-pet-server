@@ -366,6 +366,23 @@ class TeacherApp {
             }
         }
 
+        if (type === 'student_update' && data?.student) {
+            const updated = data.student;
+            const idx = this.students.findIndex(s => s.id === updated.id);
+            if (idx >= 0) {
+                this.students[idx] = { ...this.students[idx], ...updated };
+            } else {
+                this.students.push(updated);
+            }
+            const card = document.getElementById(`student-card-${updated.id}`);
+            if (card) {
+                card.outerHTML = this.renderStudentCardHtml(this.students[idx >= 0 ? idx : this.students.length - 1]);
+                this.updateSelectionBar();
+            } else {
+                this.renderGrid();
+            }
+        }
+
         if (type === 'class_state') {
             const prevClassName = this.config?.className;
             if (data.students) {
@@ -501,7 +518,7 @@ class TeacherApp {
 
     switchTeacherGuidePoster(guideKey = 'score') {
         const map = {
-            score: '/shared/assets/score_rules_poster.png',
+            score: '/shared/assets/score_rules_poster.png?v=251',
             wardrobe: '/shared/assets/guides/guide_01_wardrobe.png',
             sets: '/shared/assets/guides/guide_02_sets_gacha.png',
             yard: '/shared/assets/guides/guide_03_yard_social.png'
@@ -533,82 +550,81 @@ class TeacherApp {
         };
     }
 
+    renderStudentCardHtml(student) {
+        const isSelected = this.selectedStudentIds.has(student.id);
+        const isFrozen = student.status === 'frozen';
+        const pet = student.pet || {};
+        const skinId = pet.currentSkin || 'default_cat';
+        const accessories = pet.accessories || [];
+        const colorHue = pet.colorHue || 0;
+        const frameId = pet.currentFrame || 'default_wood';
+        const sceneInfo = this.resolvePetScene(pet);
+        const titleCfg = this.getTitleConfig(pet.currentTitle);
+        const titleHtml = titleCfg
+            ? `<span class="title-badge ${titleCfg.style || 'cozy'}">${titleCfg.icon} ${titleCfg.name}</span>`
+            : '';
+        const rankHtml = student.rankInfo
+            ? `<span class="rank-badge" style="background:${student.rankInfo.bg}; color:${student.rankInfo.color};">${student.rankInfo.icon} ${student.rankInfo.name}</span>`
+            : '';
+        const ribbonsHtml = Array.isArray(student.honorBadges) && student.honorBadges.length > 0
+            ? `<div class="honor-ribbons">${student.honorBadges.slice(0, 2).map(b => `<span class="honor-ribbon top-${b.rank}">${b.label}</span>`).join('')}</div>`
+            : '';
+        const unlock = student.homeworkUnlock;
+        const hwUnlockHtml = unlock
+            ? `<span class="hw-unlock-badge ${unlock.level === 'excellent' ? 'excellent' : ''}" title="${this.escapeHtml(unlock.reason || '作业已检查通过')}">${unlock.level === 'excellent' ? '🌟 作业优秀' : '✅ 作业解锁'}</span>`
+            : '';
+
+        let fullnessColor = '#10b981';
+        if (pet.fullness < 25) fullnessColor = '#ef4444';
+        else if (pet.fullness < 60) fullnessColor = '#f59e0b';
+
+        const activeSet = student.activeSet || (typeof window.resolveActiveOutfitSet === 'function' ? window.resolveActiveOutfitSet(pet).activeSet : null);
+        const setBadgeHtml = activeSet
+            ? `<span class="set-bonus-badge" style="background:${activeSet.bg}; color:${activeSet.color};">${activeSet.icon} ${activeSet.badgeText}</span>`
+            : '';
+
+        const lv = pet.level !== undefined && pet.level !== null ? Number(pet.level) : 1;
+        return `
+            <div class="student-card frame-${frameId} ${activeSet ? 'card-has-set' : ''} ${isSelected ? 'selected' : ''} ${isFrozen ? 'frozen' : ''}"
+                 id="student-card-${student.id}"
+                 onclick="window.teacherApp.toggleSelectStudent(${student.id}, event)"
+                 ondblclick="window.teacherApp.openSingleStudentModal(${student.id}, event)">
+                <div class="card-top">
+                    <span class="card-no">${student.username}</span>
+                    <span class="card-name" title="${student.displayName}">${student.displayName.replace(/^\d+号\s*/, '')}</span>
+                    <span class="card-lvl">Lv.${lv}</span>
+                </div>
+
+                <div class="card-stage skin-${skinId}" id="pet-stage-${student.id}" style="background-image: url('${sceneInfo.bgUrl}');" title="${sceneInfo.sceneName}">
+                    <div class="stage-shadow"></div>
+                    <div class="pet-rig">
+                        ${window.PetRenderer.renderSvg(skinId, accessories, colorHue, 74, this.getPetRenderOptions(pet, { level: lv, isCracked: Boolean(pet.isCracked) }))}
+                    </div>
+                </div>
+
+                <div class="card-title-row" style="flex-direction:column; align-items:center; gap:3px;">
+                    <div style="display:flex; flex-wrap:wrap; justify-content:center; gap:3px;">${rankHtml}${titleHtml}${setBadgeHtml}${hwUnlockHtml}</div>
+                    ${ribbonsHtml}
+                </div>
+
+                <div class="card-bottom">
+                    <div class="bar-wrap" title="饱腹度: ${pet.fullness || 80}%">
+                        <div class="bar-fill" style="width: ${pet.fullness || 80}%; background: ${fullnessColor};"></div>
+                    </div>
+                    <div class="info-row">
+                        <span class="card-coins">💰 ${pet.coins || 0}</span>
+                        <span style="font-size:10px; cursor:pointer;" onclick="window.teacherApp.openSingleStudentModal(${student.id}, event); event.stopPropagation();">⚙️管理</span>
+                    </div>
+                </div>
+            </div>
+        `;
+    }
+
     renderGrid() {
         const container = document.getElementById('students-grid-container');
         if (!container) return;
 
-        let html = '';
-        this.students.forEach(student => {
-            const isSelected = this.selectedStudentIds.has(student.id);
-            const isFrozen = student.status === 'frozen';
-            const pet = student.pet || {};
-            const skinId = pet.currentSkin || 'default_cat';
-            const accessories = pet.accessories || [];
-            const colorHue = pet.colorHue || 0;
-            const frameId = pet.currentFrame || 'default_wood';
-            const sceneInfo = this.resolvePetScene(pet);
-            const titleCfg = this.getTitleConfig(pet.currentTitle);
-            const titleHtml = titleCfg
-                ? `<span class="title-badge ${titleCfg.style || 'cozy'}">${titleCfg.icon} ${titleCfg.name}</span>`
-                : '';
-            const rankHtml = student.rankInfo
-                ? `<span class="rank-badge" style="background:${student.rankInfo.bg}; color:${student.rankInfo.color};">${student.rankInfo.icon} ${student.rankInfo.name}</span>`
-                : '';
-            const ribbonsHtml = Array.isArray(student.honorBadges) && student.honorBadges.length > 0
-                ? `<div class="honor-ribbons">${student.honorBadges.slice(0, 2).map(b => `<span class="honor-ribbon top-${b.rank}">${b.label}</span>`).join('')}</div>`
-                : '';
-            const unlock = student.homeworkUnlock;
-            const hwUnlockHtml = unlock
-                ? `<span class="hw-unlock-badge ${unlock.level === 'excellent' ? 'excellent' : ''}" title="${this.escapeHtml(unlock.reason || '作业已检查通过')}">${unlock.level === 'excellent' ? '🌟 作业优秀' : '✅ 作业解锁'}</span>`
-                : '';
-
-            let fullnessColor = '#10b981';
-            if (pet.fullness < 25) fullnessColor = '#ef4444';
-            else if (pet.fullness < 60) fullnessColor = '#f59e0b';
-
-            const activeSet = student.activeSet || (typeof window.resolveActiveOutfitSet === 'function' ? window.resolveActiveOutfitSet(pet).activeSet : null);
-            const setBadgeHtml = activeSet
-                ? `<span class="set-bonus-badge" style="background:${activeSet.bg}; color:${activeSet.color};">${activeSet.icon} ${activeSet.badgeText}</span>`
-                : '';
-
-            const lv = pet.level !== undefined && pet.level !== null ? Number(pet.level) : 1;
-            html += `
-                <div class="student-card frame-${frameId} ${activeSet ? 'card-has-set' : ''} ${isSelected ? 'selected' : ''} ${isFrozen ? 'frozen' : ''}"
-                     id="student-card-${student.id}"
-                     onclick="window.teacherApp.toggleSelectStudent(${student.id}, event)"
-                     ondblclick="window.teacherApp.openSingleStudentModal(${student.id}, event)">
-                    <div class="card-top">
-                        <span class="card-no">${student.username}</span>
-                        <span class="card-name" title="${student.displayName}">${student.displayName.replace(/^\d+号\s*/, '')}</span>
-                        <span class="card-lvl">Lv.${lv}</span>
-                    </div>
-
-                    <div class="card-stage skin-${skinId}" id="pet-stage-${student.id}" style="background-image: url('${sceneInfo.bgUrl}');" title="${sceneInfo.sceneName}">
-                        <div class="stage-shadow"></div>
-                        <div class="pet-rig">
-                            ${window.PetRenderer.renderSvg(skinId, accessories, colorHue, 74, this.getPetRenderOptions(pet, { level: lv, isCracked: Boolean(pet.isCracked) }))}
-                        </div>
-                    </div>
-
-                    <div class="card-title-row" style="flex-direction:column; align-items:center; gap:3px;">
-                        <div style="display:flex; flex-wrap:wrap; justify-content:center; gap:3px;">${rankHtml}${titleHtml}${setBadgeHtml}${hwUnlockHtml}</div>
-                        ${ribbonsHtml}
-                    </div>
-
-                    <div class="card-bottom">
-                        <div class="bar-wrap" title="饱腹度: ${pet.fullness || 80}%">
-                            <div class="bar-fill" style="width: ${pet.fullness || 80}%; background: ${fullnessColor};"></div>
-                        </div>
-                        <div class="info-row">
-                            <span class="card-coins">💰 ${pet.coins || 0}</span>
-                            <span style="font-size:10px; cursor:pointer;" onclick="window.teacherApp.openSingleStudentModal(${student.id}, event); event.stopPropagation();">⚙️管理</span>
-                        </div>
-                    </div>
-                </div>
-            `;
-        });
-
-        container.innerHTML = html;
+        container.innerHTML = this.students.map(student => this.renderStudentCardHtml(student)).join('');
         this.updateSelectionBar();
     }
 
@@ -617,8 +633,9 @@ class TeacherApp {
         if (!card) return;
 
         const pet = student.pet || {};
+        const lv = pet.level !== undefined && pet.level !== null ? Number(pet.level) : 1;
         const lvlEl = card.querySelector('.card-lvl');
-        if (lvlEl) lvlEl.textContent = `Lv.${pet.level || 1}`;
+        if (lvlEl) lvlEl.textContent = `Lv.${lv}`;
 
         const coinsEl = card.querySelector('.card-coins');
         if (coinsEl) coinsEl.textContent = `💰 ${pet.coins || 0}`;
@@ -1861,34 +1878,23 @@ class TeacherApp {
             return;
         }
 
-        const trustedList = list.filter(item => item.isTrusted);
-        const reviewList = list.filter(item => !item.isTrusted);
-
         const renderRow = (item) => {
             const safeName = this.escapeHtml(item.displayName || item.username || '');
             const shortDev = item.shortDeviceId ? this.escapeHtml(item.shortDeviceId) : '无设备码';
             const ipText = item.ip ? this.escapeHtml(item.ip) : '未知IP';
             const timeText = item.requestedAt ? new Date(item.requestedAt).toLocaleTimeString('zh-CN', { hour12: false }) : '';
 
-            let tagClass = 'is-unbound';
-            if (item.isTrusted) tagClass = 'is-trusted';
-            else if (item.trustLevel === 'conflict') tagClass = 'is-conflict';
-            else if (item.trustLevel === 'mismatch') tagClass = 'is-mismatch';
-
-            const conflictTip = item.conflictOwner
-                ? `<div class="pwd-reset-warning">⚠️ 异常机位：该电脑平时是 ${this.escapeHtml(item.conflictOwner.displayName)} 坐</div>`
-                : '';
-
-            const approveLabel = item.isTrusted ? '批准' : '批准并更新机位';
+            const tagClass='is-unbound';
+            const seatLabel = item.isTrusted ? '常用机位记录' : item.shortDeviceId ? '机位记录仅供参考' : '暂无机位记录';
+            const approveLabel = '批准设密';
             return `
-                <div class="pwd-reset-item${item.trustLevel === 'conflict' ? ' is-conflict' : ''}">
+                <div class="pwd-reset-item">
                     <div class="pwd-reset-info">
                         <div class="pwd-reset-name">
                             <span>${safeName}</span>
-                            <span class="pwd-reset-tag ${tagClass}">${this.escapeHtml(item.trustLabel || '')}</span>
+                            <span class="pwd-reset-tag ${tagClass}">${this.escapeHtml(seatLabel)}</span>
                         </div>
                         <div class="pwd-reset-meta">机器码 ${shortDev} · IP ${ipText} · ${timeText}</div>
-                        ${conflictTip}
                     </div>
                     <div class="pwd-reset-actions">
                         <button class="score-btn btn-plus" style="padding:6px 12px; font-size:12px;" onclick="window.teacherApp.approvePwdReset(${Number(item.studentId)})">${approveLabel}</button>
@@ -1898,36 +1904,46 @@ class TeacherApp {
             `;
         };
 
-        const parts = [];
-        if (trustedList.length > 0) {
-            parts.push(`
-                <div class="pwd-reset-section is-trusted">
-                    <div class="pwd-reset-section-head">
-                        <span>✅ 可信申请（本人常用机位 · ${trustedList.length} 条）</span>
-                        <button class="score-btn btn-plus" style="padding:6px 12px; font-size:12px;" onclick="window.teacherApp.approveAllTrustedPwdResets()">一键批准全部可信申请</button>
-                    </div>
-                    <div class="pwd-reset-list">
-                        ${trustedList.map(renderRow).join('')}
-                    </div>
-                </div>
-            `);
+        body.innerHTML = '<div class="pwd-reset-section"><div class="pwd-reset-section-head"><span>核对学生后批准，机位只作记录</span><button type="button" class="score-btn btn-plus" id="btn-approve-listed-resets">一键批准</button></div><div class="pwd-reset-list">' + list.map(renderRow).join('') + '</div></div>';
+        const bulkButton = body.querySelector('#btn-approve-listed-resets');
+        const studentIds = list.map(item => Number(item.studentId));
+        if (bulkButton) {
+            bulkButton.disabled = Boolean(this.pwdBulkApproving);
+            bulkButton.addEventListener('click', () => this.approveListedPwdResets(studentIds, bulkButton));
         }
+    }
 
-        if (reviewList.length > 0) {
-            parts.push(`
-                <div class="pwd-reset-section is-review">
-                    <div class="pwd-reset-section-head">
-                        <span>⚠️ 需核实申请（异常 / 换机位 / 未绑定 · ${reviewList.length} 条）</span>
-                        <button class="score-btn btn-minus" style="padding:6px 12px; font-size:12px;" onclick="window.teacherApp.rejectAllUntrustedPwdResets()">一键拒绝全部异常</button>
-                    </div>
-                    <div class="pwd-reset-list">
-                        ${reviewList.map(renderRow).join('')}
-                    </div>
-                </div>
-            `);
+    async approveListedPwdResets(studentIds, button) {
+        const ids = [...new Set(studentIds)].filter(id => Number.isSafeInteger(id) && id > 0);
+        if (this.pwdBulkApproving || button.disabled || !ids.length ||
+            !window.confirm('已核对这 ' + ids.length + ' 位学生本人？')) return;
+        this.pwdBulkApproving = true;
+        button.disabled = true;
+        let succeeded = 0;
+        let completed = 0;
+        try {
+            for (const studentId of ids) {
+                let reply;
+                try {
+                    reply = await this.apiFetch('/api/teacher/pwd-reset-requests/approve', {
+                        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ studentId })
+                    });
+                } catch {
+                    break;
+                }
+                if (reply.authExpired || reply.networkError) break;
+                completed++;
+                if (reply.ok && reply.data?.success) succeeded++;
+            }
+        } finally {
+            try { await this.fetchPwdResetQueue(); } catch {}
+            this.pwdBulkApproving = false;
+            button.disabled = false;
+            this.renderPwdResetModal();
         }
-
-        body.innerHTML = parts.join('');
+        this.showToast('已确认批准 ' + succeeded + '/' + ids.length + ' 条' +
+            (completed < ids.length ? '，有未确认的申请，请刷新核对' : ''),
+            succeeded === ids.length ? 'success' : 'info');
     }
 
     async approvePwdReset(studentId) {

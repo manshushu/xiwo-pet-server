@@ -131,10 +131,29 @@ function getClientDeviceId(req) {
     return cleaned.length >= 6 ? cleaned : '';
 }
 
+const defaultPwdCache = new Map();
+const MAX_DEFAULT_PWD_CACHE = 2000;
+
+function primeDefaultPasswordCache(passwordHash, defaultPwd = '123', isDefault = false) {
+    if (!passwordHash) return;
+    if (defaultPwdCache.size >= MAX_DEFAULT_PWD_CACHE) {
+        defaultPwdCache.clear();
+    }
+    const pwd = String(defaultPwd || '123');
+    defaultPwdCache.set(`${passwordHash}::${pwd}`, Boolean(isDefault));
+}
+
 function isDefaultStudentPassword(student, defaultPwd = '123') {
     if (!student || !student.passwordHash) return false;
+    const pwd = String(defaultPwd || '123');
+    const cacheKey = `${student.passwordHash}::${pwd}`;
+    if (defaultPwdCache.has(cacheKey)) {
+        return defaultPwdCache.get(cacheKey);
+    }
     try {
-        return bcrypt.compareSync(String(defaultPwd || '123'), student.passwordHash);
+        const result = bcrypt.compareSync(pwd, student.passwordHash);
+        primeDefaultPasswordCache(student.passwordHash, pwd, result);
+        return result;
     } catch {
         return false;
     }
@@ -254,6 +273,7 @@ module.exports = {
     getClientIp,
     getClientDeviceId,
     isDefaultStudentPassword,
+    primeDefaultPasswordCache,
     validateNewStudentPassword,
     checkLoginBlocked,
     recordLoginFailure,

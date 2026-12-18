@@ -49,9 +49,9 @@ function hasHomeworkExcellentRewardToday(studentId) {
 
 function getHomeworkRewardCoinsToday(studentId) {
     let total = 0;
-    if (hasHomeworkRewardToday(studentId)) total += 2;
-    if (hasHomeworkGoodRewardToday(studentId)) total += 1;
-    if (hasHomeworkExcellentRewardToday(studentId)) total += 2;
+    if (hasHomeworkRewardToday(studentId)) total += 10;
+    if (hasHomeworkGoodRewardToday(studentId)) total += 5;
+    if (hasHomeworkExcellentRewardToday(studentId)) total += 10;
     return total;
 }
 
@@ -120,7 +120,8 @@ router.post('/homework-reward', (req, res) => {
         fullnessDelta: 0,
         reason: '课堂作业提交奖励',
         logType: 'homework_reward',
-        operator: '作业平台'
+        operator: '作业平台',
+        source: 'homework'
     });
 
     return res.json({
@@ -180,13 +181,14 @@ router.post('/homework-status', (req, res) => {
         let latestPet = student.pet;
         if (!hasHomeworkRewardToday(student.id)) {
             const rewardRes = applyStudentScoreChange(student.id, {
-                rawCoinsDelta: 2,
+                coinsDelta: 2,
                 fullnessDelta: 0,
                 reason: '课堂作业检查合格奖励',
                 logType: 'homework_reward',
-                operator: '作业平台'
+                operator: '作业平台',
+                source: 'homework'
             });
-            coinsAdded = rewardRes?.coinsDelta ?? 2;
+            coinsAdded = rewardRes?.coinsDelta ?? 10;
             latestPet = rewardRes?.student?.pet || latestPet;
         }
 
@@ -232,24 +234,26 @@ router.post('/homework-status', (req, res) => {
         let latestPet = student.pet;
         if (!hasHomeworkRewardToday(student.id)) {
             const baseRes = applyStudentScoreChange(student.id, {
-                rawCoinsDelta: 2,
+                coinsDelta: 2,
                 fullnessDelta: 0,
                 reason: '课堂作业检查合格奖励',
                 logType: 'homework_reward',
-                operator: '作业平台'
+                operator: '作业平台',
+                source: 'homework'
             });
-            coinsAdded += baseRes?.coinsDelta ?? 2;
+            coinsAdded += baseRes?.coinsDelta ?? 10;
             latestPet = baseRes?.student?.pet || latestPet;
         }
         if (!hasHomeworkGoodRewardToday(student.id) && !hasHomeworkExcellentRewardToday(student.id)) {
             const goodRes = applyStudentScoreChange(student.id, {
-                rawCoinsDelta: 1,
+                coinsDelta: 1,
                 fullnessDelta: 0,
                 reason: '课堂作业良好奖励',
                 logType: 'homework_good_reward',
-                operator: '作业平台'
+                operator: '作业平台',
+                source: 'homework'
             });
-            coinsAdded += goodRes?.coinsDelta ?? 1;
+            coinsAdded += goodRes?.coinsDelta ?? 5;
             latestPet = goodRes?.student?.pet || latestPet;
         }
 
@@ -295,26 +299,28 @@ router.post('/homework-status', (req, res) => {
         let latestPet = student.pet;
         if (!hasHomeworkRewardToday(student.id)) {
             const baseRes = applyStudentScoreChange(student.id, {
-                rawCoinsDelta: 2,
+                coinsDelta: 2,
                 fullnessDelta: 0,
                 reason: '课堂作业检查合格奖励',
                 logType: 'homework_reward',
-                operator: '作业平台'
+                operator: '作业平台',
+                source: 'homework'
             });
-            coinsAdded += baseRes?.coinsDelta ?? 2;
+            coinsAdded += baseRes?.coinsDelta ?? 10;
             latestPet = baseRes?.student?.pet || latestPet;
         }
         if (!hasHomeworkExcellentRewardToday(student.id)) {
             const alreadyGood = hasHomeworkGoodRewardToday(student.id);
-            const bonusCoins = alreadyGood ? 2 : 3;
+            const bonusPoints = alreadyGood ? 2 : 3;
             const bonusRes = applyStudentScoreChange(student.id, {
-                rawCoinsDelta: bonusCoins,
+                coinsDelta: bonusPoints,
                 fullnessDelta: 0,
                 reason: '课堂作业优秀奖励',
                 logType: 'homework_excellent_reward',
-                operator: '作业平台'
+                operator: '作业平台',
+                source: 'homework'
             });
-            coinsAdded += bonusRes?.coinsDelta ?? bonusCoins;
+            coinsAdded += bonusRes?.coinsDelta ?? (bonusPoints * 5);
             latestPet = bonusRes?.student?.pet || latestPet;
         }
 
@@ -353,7 +359,11 @@ router.post('/homework-status', (req, res) => {
     }
 
     // status === 'rejected'
-    const revoked = dataStore.revokeStudentUnlock(student.id);
+    const revoked = dataStore.revokeStudentUnlock(student.id, {
+        status: 'rejected',
+        feedback: cleanFeedback || '作业需要修改后重新提交',
+        source
+    });
     dataStore.addLog(
         'homework_rejected',
         `作业被打回修改，收回个人自由活动权限${cleanFeedback ? `（原因：${cleanFeedback}）` : ''}`,

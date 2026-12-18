@@ -1,6 +1,5 @@
 const crypto = require('crypto');
 const dataStore = require('./data-store');
-const { clearLoginFailure } = require('./security-helper');
 
 const APPROVED_TTL_MS = 10 * 60 * 1000;
 const REJECTED_TTL_MS = 2 * 60 * 1000;
@@ -25,6 +24,11 @@ class PwdResetQueue {
     }
 
     cleanupExpired(now = Date.now()) {
+        for (const [id, pending] of this.pendingMap.entries()) {
+            if (!pending || now - pending.requestedAt >= APPROVED_TTL_MS) {
+                this.pendingMap.delete(id);
+            }
+        }
         for (const [id, grant] of this.approvedMap.entries()) {
             if (!grant || grant.expiresAt <= now) {
                 this.approvedMap.delete(id);
@@ -37,30 +41,28 @@ class PwdResetQueue {
         }
     }
 
-    isSameRequester(record, { ip = '', deviceId = '' } = {}) {
-        if (!record) return false;
-        const cleanIp = String(ip || '').trim();
-        const cleanDeviceId = String(deviceId || '').trim();
-        if (record.deviceId && cleanDeviceId && record.deviceId === cleanDeviceId) {
-            return true;
-        }
-        if (record.ip && cleanIp && record.ip === cleanIp) {
-            return true;
-        }
-        if ((!record.deviceId && !record.ip) || (!cleanDeviceId && !cleanIp)) {
-            return true;
-        }
-        return false;
+    isSameRequester(record, { binding = '' } = {}) {
+        return Boolean(record?.binding && binding && record.binding === binding);
     }
 
-    submitRequest(student, { ip = '', deviceId = '' } = {}) {
+    submitRequest(student, { ip = '', deviceId = '', binding = '' } = {}) {
         this.syncClassScope();
         if (!student) {
             return { ok: false, message: '学生不存在' };
         }
         const numId = Number(student.id);
+        if (!binding) return { ok: false, message: '请刷新页面再申请' };
+        const activeGrant = this.approvedMap.get(numId);
+        if (activeGrant) {
+            return this.isSameRequester(activeGrant, { binding })
+                ? { ok: true, alreadyPending: true }
+                : { ok: false, message: '已有找回申请，请在原浏览器继续或向老师说明' };
+        }
         const existing = this.pendingMap.get(numId);
         if (existing) {
+            if (!this.isSameRequester(existing, { binding })) {
+                return { ok: false, message: '已有找回申请，请在原浏览器继续或向老师说明' };
+            }
             return {
                 ok: true,
                 alreadyPending: true,
@@ -80,6 +82,7 @@ class PwdResetQueue {
             displayName: student.displayName,
             ip: cleanIp,
             deviceId: cleanDeviceId,
+            binding,
             shortDeviceId: cleanDeviceId ? cleanDeviceId.slice(0, 6).toUpperCase() : '',
             trustLevel: trust.trustLevel,
             isTrusted: trust.isTrusted,
@@ -101,8 +104,9 @@ class PwdResetQueue {
             ip: record.ip,
             deviceId: record.deviceId
         });
+        const { binding, ...publicRecord } = record;
         return {
-            ...record,
+            ...publicRecord,
             trustLevel: trust.trustLevel,
             isTrusted: trust.isTrusted,
             trustLabel: trust.trustLabel,
@@ -127,13 +131,13 @@ class PwdResetQueue {
         };
     }
 
-    getStatusForStudent(student, { ip = '', deviceId = '' } = {}) {
+    getStatusForStudent(student, { binding = '' } = {}) {
         this.syncClassScope();
         if (!student) return { status: 'none' };
         const numId = Number(student.id);
 
         const grant = this.approvedMap.get(numId);
-        if (grant && grant.expiresAt > Date.now() && this.isSameRequester(grant, { ip, deviceId })) {
+        if (grant && grant.expiresAt > Date.now() && this.isSameRequester(grant, { binding })) {
             return {
                 status: 'approved',
                 resetToken: grant.resetToken
@@ -141,7 +145,7 @@ class PwdResetQueue {
         }
 
         const pending = this.pendingMap.get(numId);
-        if (pending) {
+        if (pending && this.isSameRequester(pending, { binding })) {
             return {
                 status: 'pending',
                 requestedAt: pending.requestedAt
@@ -149,7 +153,7 @@ class PwdResetQueue {
         }
 
         const rejected = this.rejectedMap.get(numId);
-        if (rejected && rejected.expiresAt > Date.now() && this.isSameRequester(rejected, { ip, deviceId })) {
+        if (rejected && rejected.expiresAt > Date.now() && this.isSameRequester(rejected, { binding })) {
             return {
                 status: 'rejected'
             };
@@ -172,20 +176,17 @@ class PwdResetQueue {
             return { ok: false, message: '学生不存在' };
         }
 
-        const defaultPwd = dataStore.getConfig().defaultStudentPassword || '123';
-        dataStore.resetStudentPassword(numId, defaultPwd);
-        clearLoginFailure(null, student.username);
-        dataStore.recordStudentSeat(numId, {
-            ip: reqRecord.ip,
-            deviceId: reqRecord.deviceId,
-            forceUpdate: true
-        });
+        if (student.status === 'frozen') {
+            this.pendingMap.delete(numId);
+            return { ok: false, message: '此账号目前暂停使用' };
+        }
 
         const resetToken = crypto.randomBytes(16).toString('hex');
         this.approvedMap.set(numId, {
             studentId: numId,
             username: student.username,
             resetToken,
+            binding: reqRecord.binding,
             ip: reqRecord.ip,
             deviceId: reqRecord.deviceId,
             expiresAt: Date.now() + APPROVED_TTL_MS
@@ -194,7 +195,7 @@ class PwdResetQueue {
         this.pendingMap.delete(numId);
         this.rejectedMap.delete(numId);
 
-        const trustNote = reqRecord.isTrusted ? '本人常用机位' : `${reqRecord.trustLabel}，已同步更新常用机位`;
+        const trustNote = reqRecord.isTrusted ? '本人常用机位' : `${reqRecord.trustLabel}，尚未修改密码`;
         dataStore.addLog(
             'pwd_reset',
             `批准了 ${student.displayName} 的密码重置申请（${trustNote}）`,
@@ -248,6 +249,7 @@ class PwdResetQueue {
         this.rejectedMap.set(numId, {
             ip: reqRecord.ip,
             deviceId: reqRecord.deviceId,
+            binding: reqRecord.binding,
             expiresAt: Date.now() + REJECTED_TTL_MS
         });
 
@@ -289,22 +291,22 @@ class PwdResetQueue {
         };
     }
 
-    consumeResetToken(student, resetToken, { ip = '', deviceId = '' } = {}) {
+    consumeResetToken(student, resetToken, { binding = '' } = {}) {
         this.syncClassScope();
         if (!student || !resetToken) {
-            return { valid: false, message: '重置凭证无效，请重新申请或使用初始密码登录' };
+            return { valid: false, message: '重置凭证无效，请重新申请' };
         }
         const numId = Number(student.id);
         const grant = this.approvedMap.get(numId);
         if (!grant || grant.expiresAt <= Date.now()) {
             this.approvedMap.delete(numId);
-            return { valid: false, message: '重置凭证已过期，请直接用初始密码登录或重新申请' };
+            return { valid: false, message: '重置凭证已过期，请重新申请' };
         }
         if (grant.resetToken !== String(resetToken).trim()) {
             return { valid: false, message: '重置凭证不匹配，请重新申请' };
         }
-        if (!this.isSameRequester(grant, { ip, deviceId })) {
-            return { valid: false, message: '当前设备与申请重置的设备不一致，请重新申请' };
+        if (!this.isSameRequester(grant, { binding })) {
+            return { valid: false, message: '请回到刚才申请时用的浏览器页面继续；换过浏览器时请重新申请' };
         }
         this.approvedMap.delete(numId);
         return { valid: true };

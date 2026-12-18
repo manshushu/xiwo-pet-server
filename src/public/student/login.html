@@ -329,463 +329,213 @@
         </div>
 
         <h1 class="login-title">🐾 智慧宠物</h1>
-        <p class="login-desc" id="login-class-badge">正在加载班级...</p>
-
-        <form id="login-form" style="width: 100%;" onsubmit="handleLogin(event)">
+        <p class="login-desc" id="login-class-badge"></p>
+        <form id="login-form" style="width: 100%;">
             <div class="form-group">
-                <label class="form-label">👤 姓名 / 学号</label>
-                <select class="form-input" id="username" required>
-                    <option value="">加载中...</option>
+                <label class="form-label" for="username">姓名 / 学号</label>
+                <select class="form-input" id="username" name="username" autocomplete="username" required>
+                    <option value="">选择你自己</option>
                 </select>
             </div>
             <div class="form-group">
-                <div class="pwd-label-row">
-                    <label class="form-label" id="pwd-label">🔑 密码（初始密码 123）</label>
-                    <button type="button" class="quick-fill-btn" id="btn-fill-default" onclick="fillDefaultPassword(false)">一键填入 123</button>
-                </div>
+                <label class="form-label" for="password">密码</label>
                 <div class="pwd-input-wrap">
-                    <input type="password" class="form-input" id="password" placeholder="初始密码 123，已改密请输新密码" value="123" required>
-                    <button type="button" class="pwd-toggle-btn" id="btn-toggle-pwd" onclick="togglePasswordVisibility()">显示</button>
+                    <input id="password" class="form-input" name="password" type="password" autocomplete="off" required>
+                    <button type="button" class="pwd-toggle-btn" id="btn-toggle-pwd" aria-controls="password" aria-pressed="false">显示</button>
                 </div>
             </div>
-
-            <div class="default-pwd-guide" id="default-pwd-guide">
-                <div id="default-pwd-guide-text">💡 你是第一次登录，还没改过密码，请直接输入初始密码 123 登录（进去后再改自己的密码）。</div>
-                <div class="default-pwd-guide-actions">
-                    <button type="button" class="guide-action-btn" id="btn-guide-fill" onclick="fillDefaultPassword(true)">一键填入 123 并登录</button>
-                </div>
-            </div>
-
-            <div class="error-msg" id="login-error">账号或密码有误</div>
-
-            <button type="submit" class="login-btn" id="btn-submit">🐾 进入</button>
-
-            <div class="forgot-pwd-row">
-                <button type="button" class="forgot-pwd-btn" id="btn-forgot-pwd" onclick="requestPasswordReset()">
-                    忘记密码？申请老师重置
-                </button>
-            </div>
-
-            <div class="reset-status-box" id="reset-status-box"></div>
+            <div class="error-msg" id="login-error" role="alert"></div>
+            <button type="submit" class="login-btn" id="btn-submit">进入</button>
+            <div class="forgot-pwd-row"><button type="button" class="forgot-pwd-btn" id="btn-forgot-pwd">忘记密码？</button></div>
+            <div class="reset-status-box" id="reset-status-box" role="status"></div>
         </form>
-
-        <div class="tip-box" id="login-tip-box">
-            💡 初始密码为 <strong id="tip-default-pwd">123</strong>（首次登录已自动填好，直接点“进入”即可；登录后请及时修改）。<br>
-            如忘记密码，点上方「申请老师重置」，老师批准后可直接在此设新密码。
-        </div>
     </div>
 
-    <!-- 老师批准后无缝设密弹窗 -->
     <div class="reset-modal-overlay" id="reset-pwd-modal">
-        <div class="reset-modal-card">
-            <div class="reset-modal-title">✅ 老师已批准重置密码</div>
-            <div class="reset-modal-desc" id="reset-modal-desc">
-                请直接设置你的新密码（至少 4 位，不能为初始密码 123），设置后将自动登录。
-            </div>
+        <form class="reset-modal-card" id="reset-form" role="dialog" aria-modal="true" aria-labelledby="reset-modal-title">
+            <div class="reset-modal-title" id="reset-modal-title">设置新密码</div>
             <div class="pwd-input-wrap">
-                <input type="password" class="form-input" id="reset-new-pwd" placeholder="输入新密码（至少4位）" autocomplete="new-password">
-                <button type="button" class="pwd-toggle-btn" id="btn-toggle-reset-pwd" onclick="toggleResetPasswordVisibility()">显示</button>
+                <input type="password" class="form-input" id="reset-new-pwd" placeholder="至少 4 位" aria-label="新密码" autocomplete="new-password" minlength="4" required>
+                <button type="button" class="pwd-toggle-btn" id="btn-toggle-reset-pwd" aria-controls="reset-new-pwd" aria-pressed="false">显示</button>
             </div>
-            <div class="error-msg" id="reset-modal-error" style="margin-top:8px;"></div>
+            <div class="error-msg" id="reset-modal-error" role="alert" style="margin-top:8px;"></div>
             <div class="reset-modal-actions">
-                <button type="button" class="reset-modal-cancel" onclick="closeResetPasswordModal()">稍后用123登录</button>
-                <button type="button" class="login-btn" style="margin-top:0; flex:1;" id="btn-complete-reset" onclick="submitCompleteReset()">设置新密码并进入</button>
+                <button type="button" class="reset-modal-cancel" id="btn-close-reset">取消</button>
+                <button type="submit" class="login-btn" style="margin-top:0; flex:1;" id="btn-complete-reset">保存并进入</button>
             </div>
-        </div>
+        </form>
     </div>
 
     <script src="/shared/js/skins-catalog.js"></script>
     <script src="/shared/js/pet-renderer.js"></script>
     <script src="/shared/js/device-id.js"></script>
     <script>
-        const welcomeSkins = ['starter_fire_fox', 'starter_water_penguin', 'starter_grass_dino'];
-        const pickSkin = welcomeSkins[Math.floor(Math.random() * welcomeSkins.length)];
-        document.getElementById('login-pet-rig').innerHTML = window.PetRenderer.renderSvg(pickSkin, [], 0, 115, { level: 1 });
-
-        let defaultStudentPwd = '123';
-        let lockCountdownTimer = null;
-        let lockRemainSec = 0;
-        let resetPollTimer = null;
-        let resetPollUsername = '';
-        let activeResetToken = '';
-
-        function stopResetPolling() {
-            if (resetPollTimer) {
-                clearInterval(resetPollTimer);
-                resetPollTimer = null;
-            }
-            resetPollUsername = '';
-        }
-
-        function setResetStatusBox(mode, htmlText) {
-            const box = document.getElementById('reset-status-box');
-            if (!box) return;
-            box.className = 'reset-status-box';
-            if (!mode) {
-                box.style.display = 'none';
-                box.innerHTML = '';
-                return;
-            }
-            box.classList.add(mode === 'rejected' ? 'is-rejected' : 'is-pending');
-            box.innerHTML = htmlText;
-            box.style.display = 'block';
-        }
-
-        function openResetPasswordModal(resetToken) {
-            activeResetToken = resetToken;
-            const modal = document.getElementById('reset-pwd-modal');
-            const desc = document.getElementById('reset-modal-desc');
-            const input = document.getElementById('reset-new-pwd');
-            const errEl = document.getElementById('reset-modal-error');
-            if (desc) {
-                desc.textContent = `请直接设置你的新密码（至少 4 位，不能为初始密码 ${defaultStudentPwd}），设置后将自动登录。`;
-            }
-            if (input) {
-                input.value = '';
-                input.type = 'password';
-            }
-            const toggleBtn = document.getElementById('btn-toggle-reset-pwd');
-            if (toggleBtn) toggleBtn.textContent = '显示';
-            if (errEl) errEl.style.display = 'none';
-            if (modal) modal.classList.add('active');
-            setTimeout(() => { if (input) input.focus(); }, 60);
-        }
-
-        function closeResetPasswordModal() {
-            const modal = document.getElementById('reset-pwd-modal');
-            if (modal) modal.classList.remove('active');
-            activeResetToken = '';
-        }
-
-        function toggleResetPasswordVisibility() {
-            const input = document.getElementById('reset-new-pwd');
-            const btn = document.getElementById('btn-toggle-reset-pwd');
-            if (!input || !btn) return;
-            const showing = input.type === 'text';
-            input.type = showing ? 'password' : 'text';
-            btn.textContent = showing ? '显示' : '隐藏';
-        }
-
-        async function pollResetStatusOnce() {
-            const username = document.getElementById('username')?.value?.trim() || '';
-            if (!username || username !== resetPollUsername) {
-                stopResetPolling();
-                return;
-            }
-            try {
-                const res = await fetch(`/api/auth/student/reset-status?username=${encodeURIComponent(username)}`);
-                const data = await res.json();
-                if (!data.success) return;
-                if (data.status === 'approved' && data.resetToken) {
-                    stopResetPolling();
-                    stopLockCountdown();
-                    setResetStatusBox(null, '');
-                    openResetPasswordModal(data.resetToken);
-                } else if (data.status === 'rejected') {
-                    stopResetPolling();
-                    setResetStatusBox('rejected', '❌ 老师暂未批准本次重置申请（如换了座位请向老师说明）。');
-                }
-            } catch (e) {}
-        }
-
-        function startResetPolling(username) {
-            stopResetPolling();
-            resetPollUsername = username;
-            resetPollTimer = setInterval(pollResetStatusOnce, 2500);
-        }
-
-        async function requestPasswordReset() {
-            const username = document.getElementById('username')?.value?.trim() || '';
-            const errEl = document.getElementById('login-error');
-            const guideEl = document.getElementById('default-pwd-guide');
-            const guideTextEl = document.getElementById('default-pwd-guide-text');
-            const forgotBtn = document.getElementById('btn-forgot-pwd');
-
-            if (!username) {
-                if (errEl) {
-                    errEl.textContent = '请先选择你的姓名/学号';
-                    errEl.style.display = 'block';
-                }
-                return;
-            }
-
-            if (errEl) errEl.style.display = 'none';
-            if (guideEl) guideEl.style.display = 'none';
-            if (forgotBtn) forgotBtn.disabled = true;
-
-            try {
-                const res = await fetch('/api/auth/student/reset-request', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ username })
-                });
-                const data = await res.json();
-                if (data.success) {
-                    setResetStatusBox('pending', '⏳ 已发送重置申请，请稍候——老师批准后本页会自动弹出设密窗口，不用举手。');
-                    startResetPolling(username);
-                } else if (data.isDefaultPassword) {
-                    if (data.defaultPassword) defaultStudentPwd = String(data.defaultPassword);
-                    if (guideTextEl) {
-                        guideTextEl.textContent = `💡 你还没改过密码，请直接用初始密码 ${defaultStudentPwd} 登录。`;
-                    }
-                    if (guideEl) guideEl.style.display = 'block';
-                    syncDefaultPwdLabels();
-                } else if (errEl) {
-                    errEl.textContent = data.message || '申请失败，请稍后再试';
-                    errEl.style.display = 'block';
-                }
-            } catch (e) {
-                if (errEl) {
-                    errEl.textContent = '网络连接异常，请确认教师端服务已启动';
-                    errEl.style.display = 'block';
-                }
-            } finally {
-                if (forgotBtn) forgotBtn.disabled = false;
-            }
-        }
-
-        async function submitCompleteReset() {
-            const username = document.getElementById('username')?.value?.trim() || '';
-            const newPassword = document.getElementById('reset-new-pwd')?.value?.trim() || '';
-            const errEl = document.getElementById('reset-modal-error');
-            const btn = document.getElementById('btn-complete-reset');
-
-            if (!newPassword || newPassword.length < 4) {
-                if (errEl) {
-                    errEl.textContent = '新密码至少需要 4 位字符';
-                    errEl.style.display = 'block';
-                }
-                return;
-            }
-            if (newPassword === defaultStudentPwd) {
-                if (errEl) {
-                    errEl.textContent = `新密码不能与初始密码 ${defaultStudentPwd} 相同`;
-                    errEl.style.display = 'block';
-                }
-                return;
-            }
-
-            if (errEl) errEl.style.display = 'none';
-            if (btn) {
-                btn.disabled = true;
-                btn.textContent = '正在设置并登录...';
-            }
-
-            try {
-                const res = await fetch('/api/auth/student/complete-reset', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        username,
-                        resetToken: activeResetToken,
-                        newPassword
-                    })
-                });
-                const data = await res.json();
-                if (data.success) {
-                    window.location.href = '/student/app.html';
-                    return;
-                }
-                if (errEl) {
-                    errEl.textContent = data.message || '设置失败，请重试';
-                    errEl.style.display = 'block';
-                }
-            } catch (e) {
-                if (errEl) {
-                    errEl.textContent = '网络连接异常，请稍后再试';
-                    errEl.style.display = 'block';
-                }
-            } finally {
-                if (btn) {
-                    btn.disabled = false;
-                    btn.textContent = '设置新密码并进入';
-                }
-            }
-        }
-
-        function syncDefaultPwdLabels() {
-            const labelEl = document.getElementById('pwd-label');
-            const fillBtn = document.getElementById('btn-fill-default');
-            const guideBtn = document.getElementById('btn-guide-fill');
-            const tipPwdEl = document.getElementById('tip-default-pwd');
-            const pwdInput = document.getElementById('password');
-            if (labelEl) labelEl.textContent = `🔑 密码（初始密码 ${defaultStudentPwd}）`;
-            if (fillBtn) fillBtn.textContent = `一键填入 ${defaultStudentPwd}`;
-            if (guideBtn) {
-                guideBtn.textContent = lockRemainSec > 0
-                    ? `先填入 ${defaultStudentPwd}`
-                    : `一键填入 ${defaultStudentPwd} 并登录`;
-            }
-            if (tipPwdEl) tipPwdEl.textContent = defaultStudentPwd;
-            if (pwdInput) {
-                pwdInput.placeholder = `初始密码 ${defaultStudentPwd}，已改密请输新密码`;
-                if (!pwdInput.value || pwdInput.value === '123') {
-                    pwdInput.value = defaultStudentPwd;
-                }
-            }
-        }
-
-        function stopLockCountdown() {
-            if (lockCountdownTimer) {
-                clearInterval(lockCountdownTimer);
-                lockCountdownTimer = null;
-            }
-            lockRemainSec = 0;
-            const btn = document.getElementById('btn-submit');
-            if (btn) {
-                btn.disabled = false;
-                btn.textContent = '🐾 进入';
-            }
-            syncDefaultPwdLabels();
-        }
-
-        function startLockCountdown(seconds, baseMessage) {
-            stopLockCountdown();
-            lockRemainSec = Math.max(1, Number(seconds) || 0);
-            const btn = document.getElementById('btn-submit');
-            const errEl = document.getElementById('login-error');
-
-            const renderTick = () => {
-                if (lockRemainSec <= 0) {
-                    stopLockCountdown();
-                    if (errEl) {
-                        errEl.textContent = '冷却时间已结束，请重新点击进入';
-                        errEl.style.display = 'block';
-                    }
-                    return;
-                }
-                if (btn) {
-                    btn.disabled = true;
-                    btn.textContent = `请等待 ${lockRemainSec} 秒后再试`;
-                }
-                if (errEl && baseMessage) {
-                    errEl.textContent = baseMessage.replace(/\d+\s*秒/, `${lockRemainSec} 秒`);
-                    errEl.style.display = 'block';
-                }
-                syncDefaultPwdLabels();
-            };
-
-            renderTick();
-            lockCountdownTimer = setInterval(() => {
-                lockRemainSec -= 1;
-                renderTick();
-            }, 1000);
-        }
-
-        function togglePasswordVisibility() {
-            const pwdInput = document.getElementById('password');
-            const toggleBtn = document.getElementById('btn-toggle-pwd');
-            if (!pwdInput || !toggleBtn) return;
-            const showing = pwdInput.type === 'text';
-            pwdInput.type = showing ? 'password' : 'text';
-            toggleBtn.textContent = showing ? '显示' : '隐藏';
-        }
-
-        function fillDefaultPassword(autoSubmit) {
-            const pwdInput = document.getElementById('password');
-            const guideEl = document.getElementById('default-pwd-guide');
-            const errEl = document.getElementById('login-error');
-            if (pwdInput) {
-                pwdInput.value = defaultStudentPwd;
-                pwdInput.focus();
-            }
-            if (guideEl) guideEl.style.display = 'none';
-            if (errEl && lockRemainSec <= 0) {
-                errEl.style.display = 'none';
-            }
-            if (autoSubmit && lockRemainSec <= 0) {
-                const form = document.getElementById('login-form');
-                if (form) {
-                    form.requestSubmit ? form.requestSubmit() : handleLogin(new Event('submit'));
-                }
-            }
-        }
-
-        document.getElementById('username').addEventListener('change', () => {
-            stopLockCountdown();
-            stopResetPolling();
-            setResetStatusBox(null, '');
-            closeResetPasswordModal();
-            const guideEl = document.getElementById('default-pwd-guide');
-            const errEl = document.getElementById('login-error');
-            if (guideEl) guideEl.style.display = 'none';
-            if (errEl) errEl.style.display = 'none';
-        });
-
-        fetch('/api/auth/class-roster').then(r => r.json()).then(data => {
-            if (!data.success) return;
-            if (data.defaultPassword) {
-                defaultStudentPwd = String(data.defaultPassword);
-                syncDefaultPwdLabels();
-            }
-            const badge = document.getElementById('login-class-badge');
-            if (badge && data.className) badge.textContent = `🏫 ${data.className}`;
-            const sel = document.getElementById('username');
-            if (sel && Array.isArray(data.students)) {
-                sel.innerHTML = data.students.map(s => `<option value="${s.username}">${s.displayName}</option>`).join('');
-            }
-        }).catch(() => {});
-
-        async function handleLogin(e) {
-            e.preventDefault();
-            if (lockRemainSec > 0) return;
-
-            const username = document.getElementById('username').value.trim();
-            const password = document.getElementById('password').value.trim();
-            const errEl = document.getElementById('login-error');
-            const guideEl = document.getElementById('default-pwd-guide');
-            const guideTextEl = document.getElementById('default-pwd-guide-text');
-            const btn = document.getElementById('btn-submit');
-
-            errEl.style.display = 'none';
-            guideEl.style.display = 'none';
-            btn.textContent = '正在进入庭院...';
-            btn.disabled = true;
-
-            try {
-                const res = await fetch('/api/auth/student/login', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ username, password })
-                });
-                const data = await res.json();
-                if (data.success) {
-                    stopLockCountdown();
-                    window.location.href = '/student/app.html';
+        const $ = id => document.getElementById(id);
+        const sel = $('username');
+        const password = $('password');
+        const freshPassword = $('reset-new-pwd');
+        const login = $('btn-submit');
+        const forgot = $('btn-forgot-pwd');
+        const save = $('btn-complete-reset');
+        const resetModal = $('reset-pwd-modal');
+        const skins = ['starter_fire_fox', 'starter_water_penguin', 'starter_grass_dino'];
+        if (window.PetRenderer) $('login-pet-rig').innerHTML = window.PetRenderer.renderSvg(skins[Math.floor(Math.random() * skins.length)], [], 0, 115, { level: 1 });
+        const alertText = (id, text = '') => {
+            const el = $(id);
+            el.textContent = text;
+            el.style.display = text ? 'block' : 'none';
+        };
+        const post = (url, body) => fetch(url, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body)
+        }).then(r => r.json());
+        const enter = () => { window.location.href = '/student/app.html'; };
+        let resetState = null;
+        let lockedUntil = 0;
+        let lockTimer = 0;
+        let loginBusy = false;
+        function lockFor(seconds) {
+            clearInterval(lockTimer);
+            lockedUntil = Date.now() + seconds * 1000;
+            const tick = () => {
+                const left = Math.ceil((lockedUntil - Date.now()) / 1000);
+                if (left > 0) {
+                    login.disabled = true;
+                    login.textContent = '等 ' + left + ' 秒';
                 } else {
-                    if (data.defaultPassword) {
-                        defaultStudentPwd = String(data.defaultPassword);
-                    }
-                    if (data.isDefaultPassword) {
-                        if (guideTextEl) {
-                            guideTextEl.textContent = `💡 你是第一次登录，还没改过密码，请直接输入初始密码 ${defaultStudentPwd} 登录（进去后再改自己的密码）。`;
-                        }
-                        guideEl.style.display = 'block';
-                    }
-                    errEl.textContent = data.message || '登录失败';
-                    errEl.style.display = 'block';
-
-                    if (data.locked && data.remainSec > 0) {
-                        startLockCountdown(data.remainSec, data.message || '');
-                    } else {
-                        btn.textContent = '🐾 进入';
-                        btn.disabled = false;
-                        syncDefaultPwdLabels();
-                    }
+                    clearInterval(lockTimer);
+                    login.disabled = loginBusy;
+                    login.textContent = '进入';
                 }
-            } catch (err) {
-                errEl.textContent = '网络连接异常，请确认教师端服务已启动';
-                errEl.style.display = 'block';
-                btn.textContent = '🐾 进入';
-                btn.disabled = false;
-            }
+            };
+            tick();
+            if (seconds > 0) lockTimer = setInterval(tick, 250);
         }
-
-        fetch('/api/auth/current').then(r => r.json()).then(data => {
-            if (data.loggedIn && data.role === 'student') {
-                window.location.href = '/student/app.html';
+        function toggle(input, button) {
+            input.type = input.type === 'password' ? 'text' : 'password';
+            button.textContent = input.type === 'text' ? '隐藏' : '显示';
+            button.setAttribute('aria-pressed', String(input.type === 'text'));
+        }
+        $('btn-toggle-pwd').onclick = e => toggle(password, e.currentTarget);
+        $('btn-toggle-reset-pwd').onclick = e => toggle(freshPassword, e.currentTarget);
+        function closeRecovery() {
+            if (resetState) clearTimeout(resetState.timer);
+            resetState = null;
+            freshPassword.value = '';
+            resetModal.classList.remove('active');
+            alertText('reset-modal-error');
+            alertText('reset-status-box');
+        }
+        $('btn-close-reset').onclick = () => { closeRecovery(); forgot.focus(); };
+        sel.addEventListener('change', () => {
+            closeRecovery();
+            lockFor(0);
+            password.value = '';
+            if (password.type !== 'password') toggle(password, $('btn-toggle-pwd'));
+            alertText('login-error');
+        });
+        fetch('/api/auth/class-roster').then(r => r.json()).then(data => {
+            if (!data.success || !Array.isArray(data.students)) throw new Error();
+            $('login-class-badge').textContent = data.className || '';
+            for (const student of data.students) {
+                const opt = document.createElement('option');
+                opt.value = student.username;
+                opt.textContent = student.displayName;
+                sel.append(opt);
             }
-        }).catch(() => {});
+        }).catch(() => alertText('login-error', '名单没加载，请刷新'));
+        $('login-form').addEventListener('submit', async e => {
+            e.preventDefault();
+            if (Date.now() < lockedUntil || loginBusy) return;
+            const username = sel.value;
+            const value = password.value.trim();
+            if (!username || !value) return alertText('login-error', '请选择姓名并输入密码');
+            alertText('login-error');
+            loginBusy = true;
+            login.disabled = true;
+            login.textContent = '进入中…';
+            try {
+                const data = await post('/api/auth/student/login', { username, password: value });
+                if (data.success) return enter();
+                if (sel.value !== username) return;
+                alertText('login-error', data.locked ? '' : data.message || '没能登录，请重试');
+                if (data.locked) lockFor(data.remainSec);
+            } catch {
+                alertText('login-error', '网络未连接，请再试一次');
+            } finally {
+                loginBusy = false;
+                if (Date.now() >= lockedUntil) lockFor(0);
+            }
+        });
+        async function poll(state) {
+            if (resetState !== state) return;
+            if (Date.now() >= state.deadline) {
+                closeRecovery();
+                return alertText('reset-status-box', '等待超时，可重新申请');
+            }
+            try {
+                const res = await fetch('/api/auth/student/reset-status?username=' + encodeURIComponent(state.username), { cache: 'no-store' });
+                const data = await res.json();
+                if (resetState !== state) return;
+                if (data.status === 'approved' && data.resetToken) {
+                    state.token = data.resetToken;
+                    alertText('reset-status-box');
+                    freshPassword.value = '';
+                    if (freshPassword.type !== 'password') toggle(freshPassword, $('btn-toggle-reset-pwd'));
+                    resetModal.classList.add('active');
+                    freshPassword.focus();
+                    return;
+                }
+                if (data.status === 'rejected') {
+                    closeRecovery();
+                    return alertText('reset-status-box', '未获批准，请找老师');
+                }
+            } catch {}
+            if (resetState === state) state.timer = setTimeout(() => poll(state), 2500);
+        }
+        forgot.onclick = async () => {
+            const username = sel.value;
+            if (!username) return alertText('login-error', '先选你的姓名');
+            closeRecovery();
+            alertText('login-error');
+            const state = { username, timer: 0, token: '', deadline: Date.now() + 10 * 60 * 1000 };
+            resetState = state;
+            forgot.disabled = true;
+            try {
+                const data = await post('/api/auth/student/reset-request', { username });
+                if (resetState !== state) return;
+                if (!data.success) {
+                    closeRecovery();
+                    return alertText('login-error', data.message || '未能申请，请重试');
+                }
+                alertText('reset-status-box', '已申请，等老师确认');
+                poll(state);
+            } catch {
+                if (resetState === state) {
+                    closeRecovery();
+                    alertText('login-error', '网络未连接，请再试一次');
+                }
+            } finally {
+                forgot.disabled = false;
+            }
+        };
+        $('reset-form').addEventListener('submit', async e => {
+            e.preventDefault();
+            const state = resetState;
+            const next = freshPassword.value.trim();
+            if (!state?.token || save.disabled) return;
+            if (next.length < 4) return alertText('reset-modal-error', '新密码至少 4 位');
+            save.disabled = true;
+            alertText('reset-modal-error');
+            try {
+                const data = await post('/api/auth/student/complete-reset', { username: state.username, resetToken: state.token, newPassword: next });
+                if (data.success) return enter();
+                if (resetState === state) alertText('reset-modal-error', data.message || '保存失败，请重试');
+            } catch {
+                if (resetState === state) alertText('reset-modal-error', '网络未连接，请再试一次');
+            } finally {
+                save.disabled = false;
+            }
+        });
     </script>
 </body>
 </html>
