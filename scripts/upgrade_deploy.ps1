@@ -184,8 +184,17 @@ function Stop-PetProcesses([int]$port) {
     Write-Host '  ✔ 旧服务已停止' -ForegroundColor Green
 }
 
+$newPkgFile = Join-Path $SourceDir 'package.json'
+$newVersion = '0.0.0'
+if (Test-Path -LiteralPath $newPkgFile) {
+    try {
+        $newPkgData = Get-Content -LiteralPath $newPkgFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($newPkgData -and $newPkgData.version) { $newVersion = [string]$newPkgData.version }
+    } catch {}
+}
+
 Write-Host '=================================================================' -ForegroundColor Cyan
-Write-Host '     电子宠物积分系统 v2.1.0 - 一键增量升级部署工具（保数据）   ' -ForegroundColor Green
+Write-Host "     电子宠物积分系统 v$newVersion - 一键增量升级部署工具（保数据）   " -ForegroundColor Green
 Write-Host '=================================================================' -ForegroundColor Cyan
 Write-Host "当前升级包目录: $SourceDir" -ForegroundColor Gray
 
@@ -195,9 +204,21 @@ if (Test-Path -LiteralPath (Join-Path $SourceDir 'data')) {
 }
 
 $ResolvedTarget = Resolve-TargetDeployDir $TargetDir
-$oldVerFile = Join-Path $ResolvedTarget 'VERSION'
-$oldVer = if (Test-Path -LiteralPath $oldVerFile) { (Get-Content -LiteralPath $oldVerFile -Raw).Trim() } else { '未知版本' }
-Write-Host "[1/5] 已自动定位原部署目录: $ResolvedTarget (版本: $oldVer -> 2.1.0)" -ForegroundColor Green
+$oldVer = '未知版本'
+$oldPkgFile = Join-Path $ResolvedTarget 'package.json'
+if (Test-Path -LiteralPath $oldPkgFile) {
+    try {
+        $oldPkgData = Get-Content -LiteralPath $oldPkgFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($oldPkgData -and $oldPkgData.version) { $oldVer = [string]$oldPkgData.version }
+    } catch {}
+}
+if ($oldVer -eq '未知版本') {
+    $oldVerFile = Join-Path $ResolvedTarget 'VERSION'
+    if (Test-Path -LiteralPath $oldVerFile) {
+        $oldVer = (Get-Content -LiteralPath $oldVerFile -Raw).Trim()
+    }
+}
+Write-Host "[1/5] 已自动定位原部署目录: $ResolvedTarget (版本: $oldVer -> $newVersion)" -ForegroundColor Green
 
 $TargetData = Join-Path $ResolvedTarget 'data'
 $beforeDataHash = Get-DataSnapshot $TargetData
@@ -246,7 +267,7 @@ if ($SourceDir.TrimEnd('\') -ine $ResolvedTarget.TrimEnd('\')) {
     }
 
     $rootFiles = @(
-        'package.json', 'package-lock.json', 'VERSION',
+        'package.json', 'package-lock.json',
         '电子宠物入口.html', '教师大屏入口.html',
         '电子宠物控制台.exe', '一键升级部署.exe', '使用说明.txt'
     )
@@ -347,7 +368,7 @@ if (-not $SkipStart) {
 
     Write-Host ''
     Write-Host '=================================================================' -ForegroundColor Cyan
-    Write-Host '  🎉 电子宠物积分系统 v2.1.0 升级成功！服务已启动并通过检查！' -ForegroundColor Green
+    Write-Host "  🎉 电子宠物积分系统 v$newVersion 升级成功！服务已启动并通过检查！" -ForegroundColor Green
     Write-Host "  运行模式: $(if ($startedByTask) { "系统计划任务 ($TaskName)" } else { '当前用户后台进程' })" -ForegroundColor Gray
     Write-Host "  教师大屏: http://localhost:$port/teacher/" -ForegroundColor Cyan
     Write-Host "  学生端  : http://localhost:$port/student/" -ForegroundColor Yellow
@@ -355,7 +376,7 @@ if (-not $SkipStart) {
 } else {
     Write-Host ''
     Write-Host '=================================================================' -ForegroundColor Cyan
-    Write-Host '  🎉 电子宠物积分系统 v2.1.0 文件合并与校验完成！(-SkipStart)' -ForegroundColor Green
+    Write-Host "  🎉 电子宠物积分系统 v$newVersion 文件合并与校验完成！(-SkipStart)" -ForegroundColor Green
     Write-Host '=================================================================' -ForegroundColor Cyan
 }
 

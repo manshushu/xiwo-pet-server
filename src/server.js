@@ -3,6 +3,7 @@ const http = require('http');
 const path = require('path');
 const session = require('express-session');
 const os = require('os');
+const { version: APP_VERSION } = require('../package.json');
 
 const dataStore = require('./services/data-store');
 const decayService = require('./services/decay');
@@ -74,16 +75,23 @@ app.use('/api/student', studentRoutes);
 app.use('/api/outfits', outfitsRoutes);
 app.use('/api/internal', internalRoutes);
 
+// 全局错误处理中间件
+app.use((err, req, res, next) => {
+    console.error('[Server] Unhandled error:', err);
+    if (res.headersSent) return next(err);
+    res.status(err.status || 500).json({ success: false, message: '服务器内部错误，请稍后重试' });
+});
+
 // 初始化 WebSocket 服务与饱腹度衰减服务
 wsServerManager.init(server, broadcaster, sessionMiddleware);
 decayService.setBroadcaster(broadcaster);
 decayService.start();
 
 const PORT = Number(process.env.PORT) || Number(dataStore.getConfig().port) || 3001;
-server.listen(PORT, '0.0.0.0', () => {
+server.listen(PORT, process.env.XIWO_BIND_HOST || '0.0.0.0', () => {
     const ips = getLocalIpAddresses();
     console.log('====================================================');
-    console.log('🐾 西沃智慧宠物 v2.1.0 · 班级双端交互系统已成功启动！');
+    console.log(`🐾 西沃智慧宠物 v${APP_VERSION} · 班级双端交互系统已成功启动！`);
     console.log(`💻 教师机管理控制台:  http://localhost:${PORT}/teacher`);
     console.log('----------------------------------------------------');
     console.log('📡 机房学生端访问地址（可写在黑板或投屏）:');
@@ -107,6 +115,9 @@ process.on('SIGINT', () => {
 });
 
 process.on('SIGTERM', () => {
+    console.log('[Server] 收到终止信号，正在保存数据并关闭服务...');
     decayService.stop();
+    dataStore.saveStudents();
+    dataStore.saveOutfits();
     process.exit(0);
 });

@@ -7,8 +7,14 @@ $ErrorActionPreference = 'Stop'
 $RootDir = Split-Path -Parent $PSScriptRoot
 Set-Location $RootDir
 
-$verFile = Join-Path $RootDir 'VERSION'
-$version = if (Test-Path -LiteralPath $verFile) { (Get-Content -LiteralPath $verFile -Raw).Trim() } else { '2.1.0' }
+$pkgFile = Join-Path $RootDir 'package.json'
+$version = '0.0.0'
+if (Test-Path -LiteralPath $pkgFile) {
+    try {
+        $pkgData = Get-Content -LiteralPath $pkgFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($pkgData -and $pkgData.version) { $version = [string]$pkgData.version }
+    } catch {}
+}
 $Stamp = Get-Date -Format 'yyyyMMdd_HHmmss'
 $DistBase = Join-Path $RootDir 'dist_update'
 if (-not (Test-Path -LiteralPath $DistBase)) {
@@ -43,7 +49,7 @@ foreach ($sub in @('src', 'scripts', 'node_modules')) {
 }
 
 $rootFiles = @(
-    'package.json', 'package-lock.json', 'VERSION',
+    'package.json', 'package-lock.json',
     '电子宠物入口.html', '教师大屏入口.html',
     '电子宠物控制台.exe', '一键升级部署.exe', '使用说明.txt'
 )

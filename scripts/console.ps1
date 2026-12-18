@@ -3,8 +3,14 @@ $AppDir = Split-Path -Parent $PSScriptRoot
 $TaskName = 'XiwoPetServer'
 $RunBat = Join-Path $AppDir 'scripts\run_service.bat'
 
-$verFile = Join-Path $AppDir 'VERSION'
-$Version = if (Test-Path -LiteralPath $verFile) { (Get-Content -LiteralPath $verFile -Raw).Trim() } else { '2.1.0' }
+$pkgFile = Join-Path $AppDir 'package.json'
+$Version = '0.0.0'
+if (Test-Path -LiteralPath $pkgFile) {
+    try {
+        $pkgData = Get-Content -LiteralPath $pkgFile -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($pkgData -and $pkgData.version) { $Version = [string]$pkgData.version }
+    } catch {}
+}
 $Host.UI.RawUI.WindowTitle = "电子宠物积分系统 v$Version - 控制台"
 
 function Test-IsAdmin {

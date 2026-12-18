@@ -1,4 +1,4 @@
-# 西沃智慧宠物 · 班级双端交互激励系统 (`xiwo-pet-server` v2.4.0)
+# 西沃智慧宠物 · 班级双端交互激励系统 (`xiwo-pet-server`)
 
 面向机房有线局域网的班级双端交互系统，基于 Node.js + Express + `ws` + `express-session`，无外部数据库，所有运行时数据保存在本地 `data/` 目录。
 
@@ -14,6 +14,7 @@
 ## 常用命令
 - 启动服务：`npm start`（或 `node src/server.js`）。
 - 本地访问：教师大屏 `http://localhost:3001/teacher`，学生端 `http://localhost:3001/student`。
+- 运行测试：`node --test tests/training.test.js`（或 `node --test tests/*.test.js`）。
 - 打包升级包：执行 `scripts/build_update_pack.ps1`，产物输出至 `dist_update/`。
 
 ## 关键约束与避坑
@@ -21,3 +22,5 @@
 - **机房完全离线**：前端禁止引入任何外网 CDN 资源。
 - **控制读取范围**：检索和阅读代码时跳过 `dist_update/` 历史升级包目录；`src/routes/student.js`（约 48KB）和 `src/services/data-store.js`（约 37KB）先按关键词定位行号再局部读取，不要整文件通读。
 - **Windows 部署脚本规范**：改动 `.bat` 须保持纯 ASCII、CRLF 换行且首行 `cd /d "%~dp0"`；`.ps1` 须为 UTF-8 with BOM + CRLF。
+- **核心逻辑改动必须补测试**：修改积分、金币结算、冷却防刷等核心逻辑（如 `src/services/score-helper.js`、`action-limiter.js`、`decay.js` 等）时，必须在 `tests/` 补充或更新基于 `node:test` 的自动化测试并验证通过后再提交。
+- **版本号只以 `package.json` 为准**：不要在 `VERSION`、界面或文档里各自手写维护多份版本号，需要展示或打包时统一读取 `package.json`。
