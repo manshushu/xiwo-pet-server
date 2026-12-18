@@ -1,7 +1,13 @@
+'use strict';
+
 const fs = require('fs');
 const path = require('path');
 const bcrypt = require('bcryptjs');
-const { writeJsonAtomic, createDebouncedJsonWriter } = require('./json-storage');
+const { writeJsonAtomic } = require('./json-storage');
+const { DEFAULT_STUDENT_NAMES, createDefaultPet, normalizePetCosmetics } = require('./store/pet-defaults');
+const { createLogStore } = require('./store/log-store');
+const { createSeatTrustManager } = require('./store/seat-trust');
+const { createPermissionsStore } = require('./store/permissions-store');
 
 // 统一数据文件存储路径（支持环境变量覆盖、开发环境与 pkg 打包后的可执行文件同级目录）
 const getDataDir = () => {
@@ -9,10 +15,8 @@ const getDataDir = () => {
     if (process.env.XIWO_DATA_DIR || process.env.PET_DATA_DIR) {
         dir = path.resolve(process.env.XIWO_DATA_DIR || process.env.PET_DATA_DIR);
     } else if (process.pkg) {
-        // pkg 打包运行模式：保存在 exe 文件同级 data 目录下
         dir = path.join(path.dirname(process.execPath), 'data');
     } else {
-        // 源码运行模式：保存在项目根目录下的 data 目录
         dir = path.join(__dirname, '../../data');
     }
     if (!fs.existsSync(dir)) {
@@ -32,7 +36,6 @@ const PERMISSIONS_FILE = path.join(DATA_DIR, 'permissions.json');
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
 const ROSTER_FILE = path.join(DATA_DIR, 'roster.json');
 const CLASSES_DIR = path.join(DATA_DIR, 'classes');
-const logsWriter = createDebouncedJsonWriter(LOGS_FILE, () => ({ logs: logsCache }), 200);
 
 function normalizeClassKey(name) {
     return String(name || '').replace(/[\s()（）【】[\]]+/g, '').trim();
@@ -45,44 +48,11 @@ function getLocalDateKey(date = new Date()) {
     return `${y}-${m}-${d}`;
 }
 
-function getLogMonthKey(entry) {
-    const raw = entry && entry.fullTime ? new Date(entry.fullTime) : new Date();
-    const d = Number.isNaN(raw.getTime()) ? new Date() : raw;
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    return `${y}-${m}`;
-}
-
-function sortLogsDesc(list) {
-    return [...list].sort((a, b) => {
-        const ta = a && a.fullTime ? new Date(a.fullTime).getTime() : 0;
-        const tb = b && b.fullTime ? new Date(b.fullTime).getTime() : 0;
-        const va = Number.isNaN(ta) ? 0 : ta;
-        const vb = Number.isNaN(tb) ? 0 : tb;
-        return vb - va;
-    });
-}
-
-function mergeLogsById(primary, secondary) {
-    const map = new Map();
-    for (const item of [...(primary || []), ...(secondary || [])]) {
-        if (!item) continue;
-        if (item.id) {
-            if (!map.has(item.id)) {
-                map.set(item.id, item);
-            }
-        } else {
-            map.set(`__anon_${map.size}_${Math.random()}`, item);
-        }
-    }
-    return sortLogsDesc(Array.from(map.values()));
-}
-
 function getClassFilePath(className) {
     if (!fs.existsSync(CLASSES_DIR)) {
         fs.mkdirSync(CLASSES_DIR, { recursive: true });
     }
-    const safeName = normalizeClassKey(className) || 'default_class';
+    const safeName = String(className || '默认班级').replace(/[\\/:*?"<>|]/g, '_').trim() || '默认班级';
     return path.join(CLASSES_DIR, `${safeName}.json`);
 }
 
@@ -100,71 +70,8 @@ function loadRosterData() {
     return { classes: [], students: [] };
 }
 
-function createDefaultPet() {
-    return {
-        level: 0,
-        exp: 0,
-        fullness: 80,
-        coins: 60,
-        currentSkin: 'default_cat',
-        currentBackground: null,
-        currentFrame: 'default_wood',
-        currentTitle: 'classroom_rookie',
-        currentBase: 'base_none',
-        currentFloater: 'float_none',
-        currentAura: 'aura_none',
-        currentPalette: 'palette_original',
-        currentThemeSkin: null,
-        yardDecor: { left: 'decor_left_plant', right: null, top: null },
-        currentOutfitId: null,
-        unlockedSkins: ['default_cat'],
-        unlockedBackgrounds: ['sunny_courtyard'],
-        unlockedFrames: ['default_wood'],
-        unlockedTitles: ['classroom_rookie'],
-        unlockedAccessories: [],
-        unlockedBases: ['base_none'],
-        unlockedFloaters: ['float_none', 'float_book'],
-        unlockedAuras: ['aura_none', 'aura_stars', 'aura_sakura', 'aura_notes', 'aura_fire', 'aura_snow'],
-        unlockedPalettes: ['palette_original'],
-        unlockedThemeSkins: [],
-        unlockedYardDecor: ['decor_left_plant'],
-        outfitPresets: [null, null, null],
-        gachaShards: 0,
-        gachaTickets: 0,
-        firstSetRewardClaimed: false,
-        dailyGachaDate: '',
-        dailyGachaCount: 0,
-        checkinDays: 0,
-        hasChosenStarter: false,
-        drawChances: 3,
-        dex: [],
-        generation: 1,
-        isCracked: false,
-        accessories: [],
-        colorHue: 0,
-        lastTouchTime: 0,
-        lastFeedTime: 0,
-        totalEarnedScore: 0,
-        periodScore: 0,
-        periodKey: '',
-        popularity: 0,
-        lastCheckinDate: '',
-        lastHighfiveRewardDate: ''
-    };
-}
-
-// 内存高速缓存
 let studentsCache = [];
 let outfitsCache = [];
-let logsCache = [];
-let permissionsCache = {
-    currentMode: 'class', // 'class' | 'break' | 'interactive' | 'dismissed'
-    modeEndTime: null,
-    decayEnabled: true,
-    allowOutfitPublish: false,
-    studentUnlocks: {},
-    studentHomeworkStates: {}
-};
 let configCache = {
     port: 3000,
     className: '七年级(1)班',
@@ -181,17 +88,25 @@ let configCache = {
     }
 };
 
-// 45位默认学生姓名库
-const DEFAULT_STUDENT_NAMES = [
-    '张晨', '李子涵', '王宇轩', '赵梓晴', '刘俊杰', '陈雨桐', '杨浩宇', '黄欣怡', '周博文', '吴若曦',
-    '徐泽宇', '孙梦琪', '马天佑', '朱诗涵', '胡逸飞', '郭嘉欣', '何锦程', '高雅楠', '林子墨', '罗思源',
-    '郑凯文', '梁晓峰', '谢佳怡', '宋子恒', '唐语嫣', '许振轩', '韩依诺', '冯嘉豪', '邓雅婷', '曹煜晨',
-    '彭宇辰', '曾楚涵', '萧天逸', '田雨馨', '董子轩', '袁若水', '潘俊宇', '于梦瑶', '蒋浩然', '蔡佳颖',
-    '余明轩', '叶梓涵', '杜宇飞', '苏若琳', '魏宏远'
-];
+const logStore = createLogStore({
+    logsFile: LOGS_FILE,
+    logsArchiveDir: LOGS_ARCHIVE_DIR,
+    activeLimit: ACTIVE_LOG_LIMIT,
+    archiveBatch: ACTIVE_LOG_ARCHIVE_BATCH
+});
+
+const permissionsStore = createPermissionsStore({
+    permissionsFile: PERMISSIONS_FILE,
+    getLocalDateKey
+});
 
 class DataStore {
     constructor() {
+        this.seatTrust = createSeatTrustManager({
+            getStudents: () => studentsCache,
+            getStudentById: id => this.getStudentById(id),
+            saveStudents: () => this.saveStudents()
+        });
         this.init();
     }
 
@@ -206,78 +121,18 @@ class DataStore {
                 console.error('[DataStore] 读取 config.json 错误，重新生成', e);
             }
         }
-        if (!configCache.adoptionMode) {
-            configCache.adoptionMode = 'choose';
-        }
+        if (!configCache.adoptionMode) configCache.adoptionMode = 'choose';
         if (!Array.isArray(configCache.visibleBoards)) {
             configCache.visibleBoards = ['honor', 'darkhorse', 'collection', 'popularity'];
         }
-        if (configCache.darkhorsePeriodKey === undefined) {
-            configCache.darkhorsePeriodKey = null;
-        }
+        if (configCache.darkhorsePeriodKey === undefined) configCache.darkhorsePeriodKey = null;
         if (!configCache.teacherPasswordHash) {
             configCache.teacherPasswordHash = bcrypt.hashSync('teacher123', 8);
             writeJsonAtomic(CONFIG_FILE, configCache);
         }
 
         // 2. 初始化权限状态
-        if (fs.existsSync(PERMISSIONS_FILE)) {
-            try {
-                permissionsCache = JSON.parse(fs.readFileSync(PERMISSIONS_FILE, 'utf-8'));
-            } catch (e) {
-                console.error('[DataStore] 读取 permissions.json 错误，使用默认设置', e);
-            }
-        } else {
-            writeJsonAtomic(PERMISSIONS_FILE, permissionsCache);
-        }
-
-        if (!permissionsCache.studentUnlocks || typeof permissionsCache.studentUnlocks !== 'object' || Array.isArray(permissionsCache.studentUnlocks)) {
-            permissionsCache.studentUnlocks = {};
-            writeJsonAtomic(PERMISSIONS_FILE, permissionsCache);
-        } else {
-            const todayKey = getLocalDateKey();
-            let pruned = false;
-            for (const [sid, info] of Object.entries(permissionsCache.studentUnlocks)) {
-                if (!info || info.dateKey !== todayKey) {
-                    delete permissionsCache.studentUnlocks[sid];
-                    pruned = true;
-                }
-            }
-            if (pruned) {
-                writeJsonAtomic(PERMISSIONS_FILE, permissionsCache);
-            }
-        }
-
-        if (!permissionsCache.studentHomeworkStates || typeof permissionsCache.studentHomeworkStates !== 'object' || Array.isArray(permissionsCache.studentHomeworkStates)) {
-            permissionsCache.studentHomeworkStates = {};
-            writeJsonAtomic(PERMISSIONS_FILE, permissionsCache);
-        } else {
-            const todayKey = getLocalDateKey();
-            let prunedStates = false;
-            for (const [sid, info] of Object.entries(permissionsCache.studentHomeworkStates)) {
-                if (!info || info.dateKey !== todayKey) {
-                    delete permissionsCache.studentHomeworkStates[sid];
-                    prunedStates = true;
-                }
-            }
-            if (prunedStates) {
-                writeJsonAtomic(PERMISSIONS_FILE, permissionsCache);
-            }
-        }
-
-        if (permissionsCache.currentMode === 'outfit_create') {
-            permissionsCache.currentMode = 'interactive';
-            permissionsCache.modeEndTime = null;
-            writeJsonAtomic(PERMISSIONS_FILE, permissionsCache);
-        }
-
-        // 启动时检查临时课堂模式是否已过期，若已过期立即恢复为标准上课模式
-        if (permissionsCache.modeEndTime && Date.now() >= permissionsCache.modeEndTime) {
-            console.log('[DataStore] 检测到过期的临时课堂模式，启动时已即时重置为上课模式');
-            permissionsCache.currentMode = 'class';
-            permissionsCache.modeEndTime = null;
-            writeJsonAtomic(PERMISSIONS_FILE, permissionsCache);
-        }
+        permissionsStore.initPermissions();
 
         // 3. 初始化学生数据
         if (fs.existsSync(STUDENTS_FILE)) {
@@ -303,14 +158,13 @@ class DataStore {
                     displayName: `${noStr}号 ${name}`,
                     passwordHash: defaultHash,
                     role: 'student',
-                    status: 'active', // 'active' | 'frozen'
+                    status: 'active',
                     pet: createDefaultPet(),
                     createdAt: new Date().toISOString()
                 });
             }
             this.saveStudents();
         } else {
-            // 兼容老学生档案补全御三家领养、图鉴与多周目字段
             let migrated = false;
             studentsCache.forEach(s => {
                 if (!s.pet) return;
@@ -358,17 +212,7 @@ class DataStore {
         }
 
         // 5. 初始化日志数据
-        if (fs.existsSync(LOGS_FILE)) {
-            try {
-                const data = JSON.parse(fs.readFileSync(LOGS_FILE, 'utf-8'));
-                logsCache = Array.isArray(data) ? data : (data.logs || []);
-            } catch (e) {
-                console.error('[DataStore] 读取 logs.json 错误', e);
-                logsCache = [];
-            }
-        } else {
-            writeJsonAtomic(LOGS_FILE, logsCache);
-        }
+        logStore.initLogs();
     }
 
     // ── 学生存取 ────────────────────────────────────────────────
@@ -381,35 +225,7 @@ class DataStore {
     }
 
     normalizePetCosmetics(pet = {}) {
-        const legacyAura = Array.isArray(pet.accessories)
-            ? pet.accessories.find(a => typeof a === 'string' && a.startsWith('aura_'))
-            : null;
-        return {
-            ...pet,
-            currentBase: pet.currentBase || 'base_none',
-            currentFloater: pet.currentFloater || 'float_none',
-            currentAura: pet.currentAura || legacyAura || 'aura_none',
-            currentPalette: pet.currentPalette || 'palette_original',
-            currentThemeSkin: pet.currentThemeSkin || null,
-            yardDecor: (pet.yardDecor && typeof pet.yardDecor === 'object')
-                ? { left: pet.yardDecor.left || 'decor_left_plant', right: pet.yardDecor.right || null, top: pet.yardDecor.top || null }
-                : { left: 'decor_left_plant', right: null, top: null },
-            unlockedBases: Array.isArray(pet.unlockedBases) ? pet.unlockedBases : ['base_none'],
-            unlockedFloaters: Array.isArray(pet.unlockedFloaters) ? pet.unlockedFloaters : ['float_none', 'float_book'],
-            unlockedAuras: Array.isArray(pet.unlockedAuras)
-                ? pet.unlockedAuras
-                : ['aura_none', 'aura_stars', 'aura_sakura', 'aura_notes', 'aura_fire', 'aura_snow'],
-            unlockedPalettes: Array.isArray(pet.unlockedPalettes) ? pet.unlockedPalettes : ['palette_original'],
-            unlockedThemeSkins: Array.isArray(pet.unlockedThemeSkins) ? pet.unlockedThemeSkins : [],
-            unlockedYardDecor: Array.isArray(pet.unlockedYardDecor) ? pet.unlockedYardDecor : ['decor_left_plant'],
-            outfitPresets: Array.isArray(pet.outfitPresets) ? pet.outfitPresets : [null, null, null],
-            gachaShards: Number(pet.gachaShards) || 0,
-            gachaTickets: Number(pet.gachaTickets) || 0,
-            firstSetRewardClaimed: Boolean(pet.firstSetRewardClaimed),
-            dailyGachaDate: pet.dailyGachaDate || '',
-            dailyGachaCount: Number(pet.dailyGachaCount) || 0,
-            checkinDays: Number(pet.checkinDays) || (pet.lastCheckinDate ? 1 : 0)
-        };
+        return normalizePetCosmetics(pet);
     }
 
     getSafeStudent(student) {
@@ -423,8 +239,7 @@ class DataStore {
     }
 
     getSafeStudentById(id) {
-        const student = this.getStudentById(id);
-        return this.getSafeStudent(student);
+        return this.getSafeStudent(this.getStudentById(id));
     }
 
     getAllSafeStudents() {
@@ -541,124 +356,12 @@ class DataStore {
         return true;
     }
 
-    recordStudentSeat(studentId, { ip = '', deviceId = '', forceUpdate = false } = {}) {
-        const student = this.getStudentById(studentId);
-        if (!student) return false;
-
-        const cleanIp = String(ip || '').trim();
-        const cleanDeviceId = String(deviceId || '').trim();
-        if (!cleanIp && !cleanDeviceId) return false;
-
-        let changed = false;
-
-        if (forceUpdate) {
-            if (cleanDeviceId && student.boundDeviceId !== cleanDeviceId) {
-                student.boundDeviceId = cleanDeviceId;
-                changed = true;
-            }
-            if (cleanIp && student.boundIp !== cleanIp) {
-                student.boundIp = cleanIp;
-                changed = true;
-            }
-        } else {
-            if (!student.boundDeviceId && cleanDeviceId) {
-                student.boundDeviceId = cleanDeviceId;
-                changed = true;
-            }
-            if (!student.boundIp && cleanIp) {
-                student.boundIp = cleanIp;
-                changed = true;
-            }
-
-            // 还原卡重启会清空浏览器 localStorage/cookie 中的 deviceId：
-            // 若内网 IP 与该生已绑定 IP 一致，则自动把设备码刷新为当前新码；反之亦然
-            if (student.boundIp && cleanIp && student.boundIp === cleanIp && cleanDeviceId && student.boundDeviceId !== cleanDeviceId) {
-                student.boundDeviceId = cleanDeviceId;
-                changed = true;
-            } else if (student.boundDeviceId && cleanDeviceId && student.boundDeviceId === cleanDeviceId && cleanIp && student.boundIp !== cleanIp) {
-                student.boundIp = cleanIp;
-                changed = true;
-            }
-        }
-
-        if (changed) {
-            student.boundUpdatedAt = new Date().toISOString();
-            this.saveStudents();
-        }
-        return changed;
+    recordStudentSeat(studentId, opts) {
+        return this.seatTrust.recordStudentSeat(studentId, opts);
     }
 
-    evaluateSeatTrust(studentId, { ip = '', deviceId = '' } = {}) {
-        const student = this.getStudentById(studentId);
-        const cleanIp = String(ip || '').trim();
-        const cleanDeviceId = String(deviceId || '').trim();
-
-        if (!student) {
-            return {
-                trustLevel: 'unbound',
-                isTrusted: false,
-                trustLabel: '未找到学生',
-                conflictOwner: null
-            };
-        }
-
-        let conflictByDevice = null;
-        let conflictByIp = null;
-        for (const other of studentsCache) {
-            if (other.id === student.id) continue;
-            if (!conflictByDevice && cleanDeviceId && other.boundDeviceId && other.boundDeviceId === cleanDeviceId) {
-                conflictByDevice = other;
-            }
-            if (!conflictByIp && cleanIp && other.boundIp && other.boundIp === cleanIp) {
-                conflictByIp = other;
-            }
-        }
-        const conflictOwnerRaw = conflictByDevice || conflictByIp;
-        const conflictOwner = conflictOwnerRaw
-            ? {
-                id: conflictOwnerRaw.id,
-                username: conflictOwnerRaw.username,
-                displayName: conflictOwnerRaw.displayName
-            }
-            : null;
-
-        const deviceMatched = Boolean(cleanDeviceId && student.boundDeviceId && student.boundDeviceId === cleanDeviceId);
-        const ipMatched = Boolean(cleanIp && student.boundIp && student.boundIp === cleanIp);
-        const ipTrusted = ipMatched && !(conflictByDevice && conflictByDevice.id !== student.id);
-
-        if (deviceMatched || ipTrusted) {
-            return {
-                trustLevel: 'trusted',
-                isTrusted: true,
-                trustLabel: '本人常用机位',
-                conflictOwner: null
-            };
-        }
-
-        if (conflictOwner) {
-            return {
-                trustLevel: 'conflict',
-                isTrusted: false,
-                trustLabel: '异常机位',
-                conflictOwner
-            };
-        }
-
-        if (student.boundIp || student.boundDeviceId) {
-            return {
-                trustLevel: 'mismatch',
-                isTrusted: false,
-                trustLabel: '换机位',
-                conflictOwner: null
-            };
-        }
-
-        return {
-            trustLevel: 'unbound',
-            isTrusted: false,
-            trustLabel: '未绑定常用机位',
-            conflictOwner: null
-        };
+    evaluateSeatTrust(studentId, opts) {
+        return this.seatTrust.evaluateSeatTrust(studentId, opts);
     }
 
     saveStudents() {
@@ -728,9 +431,7 @@ class DataStore {
         const nextName = String(targetClassName || '').trim();
         if (!nextName) return null;
 
-        // 先保存当前班级数据
         this.saveStudents();
-
         configCache.className = nextName;
         writeJsonAtomic(CONFIG_FILE, configCache);
 
@@ -754,195 +455,21 @@ class DataStore {
         return { className: nextName, studentCount: studentsCache.length };
     }
 
-    // ── 权限与课堂模式 ──────────────────────────────────────────
-    getPermissions() {
-        return permissionsCache;
-    }
-
-    setMode(mode, durationSeconds = null) {
-        permissionsCache.currentMode = mode;
-        if (durationSeconds && durationSeconds > 0) {
-            permissionsCache.modeEndTime = Date.now() + durationSeconds * 1000;
-        } else {
-            permissionsCache.modeEndTime = null;
-        }
-        if (mode === 'dismissed') {
-            permissionsCache.studentUnlocks = {};
-            permissionsCache.studentHomeworkStates = {};
-        }
-        writeJsonAtomic(PERMISSIONS_FILE, permissionsCache);
-        return permissionsCache;
-    }
-
-    updatePermissions(partial) {
-        Object.assign(permissionsCache, partial);
-        writeJsonAtomic(PERMISSIONS_FILE, permissionsCache);
-        return permissionsCache;
-    }
-
-    getActiveStudentUnlock(studentId) {
-        if (studentId === undefined || studentId === null) return null;
-        const map = permissionsCache.studentUnlocks;
-        if (!map || typeof map !== 'object') return null;
-        const key = String(studentId);
-        const rec = map[key];
-        if (!rec) return null;
-        if (rec.dateKey !== getLocalDateKey()) {
-            delete map[key];
-            writeJsonAtomic(PERMISSIONS_FILE, permissionsCache);
-            return null;
-        }
-        return rec;
-    }
-
-    getStudentHomeworkState(studentId) {
-        if (studentId === undefined || studentId === null) return null;
-        const map = permissionsCache.studentHomeworkStates;
-        if (!map || typeof map !== 'object') return null;
-        const key = String(studentId);
-        const rec = map[key];
-        if (!rec) return null;
-        if (rec.dateKey !== getLocalDateKey()) {
-            delete map[key];
-            writeJsonAtomic(PERMISSIONS_FILE, permissionsCache);
-            return null;
-        }
-        return rec;
-    }
-
-    setStudentHomeworkState(studentId, { status, feedback = '', source = 'auto' } = {}) {
-        if (studentId === undefined || studentId === null || !status) return null;
-        if (!permissionsCache.studentHomeworkStates || typeof permissionsCache.studentHomeworkStates !== 'object' || Array.isArray(permissionsCache.studentHomeworkStates)) {
-            permissionsCache.studentHomeworkStates = {};
-        }
-        const key = String(studentId);
-        const record = {
-            studentId: Number(studentId),
-            status: String(status),
-            feedback: String(feedback || ''),
-            source: String(source || 'auto'),
-            dateKey: getLocalDateKey(),
-            updatedAt: new Date().toISOString()
-        };
-        permissionsCache.studentHomeworkStates[key] = record;
-        writeJsonAtomic(PERMISSIONS_FILE, permissionsCache);
-        return record;
-    }
-
-    clearAllStudentHomeworkStates() {
-        const hadAny = permissionsCache.studentHomeworkStates && Object.keys(permissionsCache.studentHomeworkStates).length > 0;
-        permissionsCache.studentHomeworkStates = {};
-        if (hadAny) {
-            writeJsonAtomic(PERMISSIONS_FILE, permissionsCache);
-        }
-        return permissionsCache.studentHomeworkStates;
-    }
-
-    grantStudentUnlock(studentId, { level = 'passed', reason = '作业检查通过', source = 'auto' } = {}) {
-        if (studentId === undefined || studentId === null) return null;
-        if (!permissionsCache.studentUnlocks || typeof permissionsCache.studentUnlocks !== 'object' || Array.isArray(permissionsCache.studentUnlocks)) {
-            permissionsCache.studentUnlocks = {};
-        }
-        if (!permissionsCache.studentHomeworkStates || typeof permissionsCache.studentHomeworkStates !== 'object' || Array.isArray(permissionsCache.studentHomeworkStates)) {
-            permissionsCache.studentHomeworkStates = {};
-        }
-        const key = String(studentId);
-        const normalizedLevel = ['excellent', 'good', 'passed'].includes(level) ? level : 'passed';
-        const nowIso = new Date().toISOString();
-        const todayKey = getLocalDateKey();
-        const record = {
-            studentId: Number(studentId),
-            dateKey: todayKey,
-            level: normalizedLevel,
-            reason: String(reason || '作业检查通过'),
-            source: String(source || 'auto'),
-            unlockedAt: nowIso
-        };
-        permissionsCache.studentUnlocks[key] = record;
-        permissionsCache.studentHomeworkStates[key] = {
-            studentId: Number(studentId),
-            status: normalizedLevel,
-            feedback: record.reason,
-            source: record.source,
-            dateKey: todayKey,
-            updatedAt: nowIso
-        };
-        writeJsonAtomic(PERMISSIONS_FILE, permissionsCache);
-        return record;
-    }
-
-    revokeStudentUnlock(studentId, nextState = null) {
-        if (studentId === undefined || studentId === null) return false;
-        const map = permissionsCache.studentUnlocks;
-        const key = String(studentId);
-        let existed = false;
-        if (map && typeof map === 'object' && Object.prototype.hasOwnProperty.call(map, key)) {
-            delete map[key];
-            existed = true;
-        }
-        let stateUpdated = false;
-        if (nextState && typeof nextState === 'object' && nextState.status) {
-            if (!permissionsCache.studentHomeworkStates || typeof permissionsCache.studentHomeworkStates !== 'object' || Array.isArray(permissionsCache.studentHomeworkStates)) {
-                permissionsCache.studentHomeworkStates = {};
-            }
-            permissionsCache.studentHomeworkStates[key] = {
-                studentId: Number(studentId),
-                status: String(nextState.status),
-                feedback: String(nextState.feedback || ''),
-                source: String(nextState.source || 'auto'),
-                dateKey: getLocalDateKey(),
-                updatedAt: new Date().toISOString()
-            };
-            stateUpdated = true;
-        }
-        if (existed || stateUpdated) {
-            writeJsonAtomic(PERMISSIONS_FILE, permissionsCache);
-        }
-        return existed;
-    }
-
-    clearAllStudentUnlocks({ markRevoked = false } = {}) {
-        const currentKeys = permissionsCache.studentUnlocks ? Object.keys(permissionsCache.studentUnlocks) : [];
-        const hadAny = currentKeys.length > 0;
-        let stateChanged = false;
-        if (markRevoked) {
-            if (!permissionsCache.studentHomeworkStates || typeof permissionsCache.studentHomeworkStates !== 'object' || Array.isArray(permissionsCache.studentHomeworkStates)) {
-                permissionsCache.studentHomeworkStates = {};
-            }
-            const todayKey = getLocalDateKey();
-            const nowIso = new Date().toISOString();
-            for (const sid of currentKeys) {
-                permissionsCache.studentHomeworkStates[sid] = {
-                    studentId: Number(sid),
-                    status: 'revoked',
-                    feedback: '老师已结束本次自由活动',
-                    source: 'teacher',
-                    dateKey: todayKey,
-                    updatedAt: nowIso
-                };
-                stateChanged = true;
-            }
-        } else if (permissionsCache.studentHomeworkStates && Object.keys(permissionsCache.studentHomeworkStates).length > 0) {
-            permissionsCache.studentHomeworkStates = {};
-            stateChanged = true;
-        }
-        permissionsCache.studentUnlocks = {};
-        if (hadAny || stateChanged) {
-            writeJsonAtomic(PERMISSIONS_FILE, permissionsCache);
-        }
-        return permissionsCache.studentUnlocks;
-    }
-
-    isStudentFreeActivityUnlocked(studentId) {
-        const mode = permissionsCache.currentMode || 'class';
-        if (mode === 'dismissed') return false;
-        if (mode === 'interactive' || mode === 'break') return true;
-        return Boolean(this.getActiveStudentUnlock(studentId));
-    }
+    // ── 权限与课堂模式（委托 permissionsStore） ──────────────────
+    getPermissions() { return permissionsStore.getPermissions(); }
+    setMode(mode, durationSeconds = null) { return permissionsStore.setMode(mode, durationSeconds); }
+    updatePermissions(partial) { return permissionsStore.updatePermissions(partial); }
+    getActiveStudentUnlock(studentId) { return permissionsStore.getActiveStudentUnlock(studentId); }
+    getStudentHomeworkState(studentId) { return permissionsStore.getStudentHomeworkState(studentId); }
+    setStudentHomeworkState(studentId, opts) { return permissionsStore.setStudentHomeworkState(studentId, opts); }
+    clearAllStudentHomeworkStates() { return permissionsStore.clearAllStudentHomeworkStates(); }
+    grantStudentUnlock(studentId, opts) { return permissionsStore.grantStudentUnlock(studentId, opts); }
+    revokeStudentUnlock(studentId, nextState = null) { return permissionsStore.revokeStudentUnlock(studentId, nextState); }
+    clearAllStudentUnlocks(opts) { return permissionsStore.clearAllStudentUnlocks(opts); }
+    isStudentFreeActivityUnlocked(studentId) { return permissionsStore.isStudentFreeActivityUnlocked(studentId); }
 
     // ── 系统配置 ────────────────────────────────────────────────
     getConfig() {
-        // 排除密码哈希后返回，并兼容 aiReview 与 aiConfig
         const { teacherPasswordHash, ...safeConfig } = configCache;
         if (safeConfig.aiReview && !safeConfig.aiConfig) {
             safeConfig.aiConfig = safeConfig.aiReview;
@@ -952,9 +479,7 @@ class DataStore {
         return safeConfig;
     }
 
-    getTeacherPasswordHash() {
-        return configCache.teacherPasswordHash || '';
-    }
+    getTeacherPasswordHash() { return configCache.teacherPasswordHash || ''; }
 
     verifyTeacherPassword(password) {
         if (!configCache.teacherPasswordHash) return false;
@@ -968,7 +493,6 @@ class DataStore {
     }
 
     updateConfig(partial) {
-        // 双向同步 aiConfig 和 aiReview
         if (partial.aiConfig && !partial.aiReview) {
             partial.aiReview = partial.aiConfig;
         } else if (partial.aiReview && !partial.aiConfig) {
@@ -980,21 +504,10 @@ class DataStore {
     }
 
     // ── 装扮广场 ────────────────────────────────────────────────
-    getAllOutfits() {
-        return outfitsCache;
-    }
-
-    getApprovedOutfits() {
-        return outfitsCache.filter(o => o.status === 'approved');
-    }
-
-    getPendingOutfits() {
-        return outfitsCache.filter(o => o.status === 'pending');
-    }
-
-    getOutfitById(id) {
-        return outfitsCache.find(o => o.id === id) || null;
-    }
+    getAllOutfits() { return outfitsCache; }
+    getApprovedOutfits() { return outfitsCache.filter(o => o.status === 'approved'); }
+    getPendingOutfits() { return outfitsCache.filter(o => o.status === 'pending'); }
+    getOutfitById(id) { return outfitsCache.find(o => o.id === id) || null; }
 
     addOutfit(outfit) {
         outfitsCache.unshift(outfit);
@@ -1014,229 +527,25 @@ class DataStore {
         writeJsonAtomic(OUTFITS_FILE, { outfits: outfitsCache });
     }
 
-    // ── 操作日志 ────────────────────────────────────────────────
-    readArchiveMonth(monthKey) {
-        if (!monthKey || !/^\d{4}-\d{2}$/.test(monthKey)) return [];
-        const filePath = path.join(LOGS_ARCHIVE_DIR, `${monthKey}.json`);
-        if (!fs.existsSync(filePath)) return [];
-        try {
-            const data = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
-            return Array.isArray(data) ? data : (Array.isArray(data?.logs) ? data.logs : []);
-        } catch (e) {
-            console.error(`[DataStore] 读取归档日志失败: ${filePath}`, e);
-            return [];
-        }
-    }
-
-    writeArchiveMonth(monthKey, entries) {
-        if (!monthKey || !/^\d{4}-\d{2}$/.test(monthKey)) return;
-        if (!fs.existsSync(LOGS_ARCHIVE_DIR)) {
-            fs.mkdirSync(LOGS_ARCHIVE_DIR, { recursive: true });
-        }
-        const filePath = path.join(LOGS_ARCHIVE_DIR, `${monthKey}.json`);
-        writeJsonAtomic(filePath, { month: monthKey, logs: entries });
-    }
-
-    archiveOverflowLogs(entries) {
-        if (!Array.isArray(entries) || entries.length === 0) return;
-        const grouped = new Map();
-        for (const entry of entries) {
-            if (!entry) continue;
-            const monthKey = getLogMonthKey(entry);
-            const bucket = grouped.get(monthKey) || [];
-            bucket.push(entry);
-            grouped.set(monthKey, bucket);
-        }
-        for (const [monthKey, newEntries] of grouped.entries()) {
-            const existing = this.readArchiveMonth(monthKey);
-            const merged = mergeLogsById(newEntries, existing);
-            this.writeArchiveMonth(monthKey, merged);
-        }
-    }
-
-    getAvailableLogMonths() {
-        const months = new Set();
-        for (const entry of logsCache) {
-            if (!entry) continue;
-            months.add(getLogMonthKey(entry));
-        }
-        if (fs.existsSync(LOGS_ARCHIVE_DIR)) {
-            try {
-                const files = fs.readdirSync(LOGS_ARCHIVE_DIR);
-                for (const file of files) {
-                    const match = file.match(/^(\d{4}-\d{2})\.json$/);
-                    if (match) {
-                        months.add(match[1]);
-                    }
-                }
-            } catch (e) {
-                console.error('[DataStore] 读取归档目录失败', e);
-            }
-        }
-        return Array.from(months).sort((a, b) => b.localeCompare(a));
-    }
-
-    getLogsByScope(scope = 'recent') {
-        const cleanScope = String(scope || 'recent').trim();
-        if (!cleanScope || cleanScope === 'recent') {
-            return logsCache;
-        }
-        if (cleanScope === 'all') {
-            let archived = [];
-            if (fs.existsSync(LOGS_ARCHIVE_DIR)) {
-                try {
-                    const files = fs.readdirSync(LOGS_ARCHIVE_DIR)
-                        .filter(f => /^\d{4}-\d{2}\.json$/.test(f))
-                        .sort((a, b) => b.localeCompare(a));
-                    for (const file of files) {
-                        const monthKey = file.slice(0, 7);
-                        archived = archived.concat(this.readArchiveMonth(monthKey));
-                    }
-                } catch (e) {
-                    console.error('[DataStore] 汇总全部归档日志失败', e);
-                }
-            }
-            return mergeLogsById(logsCache, archived);
-        }
-        if (/^\d{4}-\d{2}$/.test(cleanScope)) {
-            const fromCache = logsCache.filter(entry => getLogMonthKey(entry) === cleanScope);
-            const fromArchive = this.readArchiveMonth(cleanScope);
-            return mergeLogsById(fromCache, fromArchive);
-        }
-        return logsCache;
-    }
-
+    // ── 操作日志（委托 logStore） ───────────────────────────────
+    readArchiveMonth(monthKey) { return logStore.readArchiveMonth(monthKey); }
+    writeArchiveMonth(monthKey, entries) { return logStore.writeArchiveMonth(monthKey, entries); }
+    archiveOverflowLogs(entries) { return logStore.archiveOverflowLogs(entries); }
+    getAvailableLogMonths() { return logStore.getAvailableLogMonths(); }
+    getLogsByScope(scope = 'recent') { return logStore.getLogsByScope(scope); }
     buildLogEntry(type, detail, studentId = null, studentName = null, operator = '系统', meta = null) {
-        const now = new Date();
-        const entry = {
-            id: `log_${now.getTime()}_${Math.random().toString(36).substring(2, 6)}`,
-            time: now.toLocaleTimeString('zh-CN', { hour12: false }),
-            fullTime: now.toISOString(),
-            type,
-            detail,
-            studentId,
-            studentName,
-            operator
-        };
-        if (meta && typeof meta === 'object') {
-            if (meta.ip) {
-                entry.ip = meta.ip;
-            }
-            if (meta.deviceId) {
-                entry.deviceId = String(meta.deviceId).trim();
-            }
-            entry.meta = meta;
-        }
-        return entry;
+        return logStore.buildLogEntry(type, detail, studentId, studentName, operator, meta);
     }
-
-    flushLogOverflowIfNeeded() {
-        if (logsCache.length > ACTIVE_LOG_LIMIT + ACTIVE_LOG_ARCHIVE_BATCH) {
-            const overflow = logsCache.slice(ACTIVE_LOG_LIMIT);
-            this.archiveOverflowLogs(overflow);
-            logsCache = logsCache.slice(0, ACTIVE_LOG_LIMIT);
-        }
-    }
-
+    flushLogOverflowIfNeeded() { return logStore.flushLogOverflowIfNeeded(); }
     addLog(type, detail, studentId = null, studentName = null, operator = '系统', meta = null) {
-        const entry = this.buildLogEntry(type, detail, studentId, studentName, operator, meta);
-        logsCache.unshift(entry);
-        this.flushLogOverflowIfNeeded();
-        logsWriter.schedule();
-        return entry;
+        return logStore.addLog(type, detail, studentId, studentName, operator, meta);
     }
-
-    addLogsBatch(items = []) {
-        if (!Array.isArray(items) || items.length === 0) return [];
-        const entries = [];
-        for (const item of items) {
-            if (!item || !item.type) continue;
-            entries.push(this.buildLogEntry(
-                item.type,
-                item.detail,
-                item.studentId ?? null,
-                item.studentName ?? null,
-                item.operator ?? '系统',
-                item.meta ?? null
-            ));
-        }
-        if (entries.length === 0) return [];
-        for (let i = 0; i < entries.length; i++) {
-            logsCache.unshift(entries[i]);
-        }
-        this.flushLogOverflowIfNeeded();
-        logsWriter.schedule();
-        return entries;
-    }
-
-    flushPendingSaves() {
-        logsWriter.flush();
-    }
-
-    getLogById(logId) {
-        if (!logId) return null;
-        const foundInCache = logsCache.find(l => l.id === logId);
-        if (foundInCache) return foundInCache;
-        if (fs.existsSync(LOGS_ARCHIVE_DIR)) {
-            try {
-                const files = fs.readdirSync(LOGS_ARCHIVE_DIR)
-                    .filter(f => /^\d{4}-\d{2}\.json$/.test(f))
-                    .sort((a, b) => b.localeCompare(a));
-                for (const file of files) {
-                    const monthLogs = this.readArchiveMonth(file.slice(0, 7));
-                    const found = monthLogs.find(l => l.id === logId);
-                    if (found) return found;
-                }
-            } catch (e) {
-                console.error('[DataStore] 在归档中查找日志失败', e);
-            }
-        }
-        return null;
-    }
-
-    updateLogById(logId, updater) {
-        if (!logId) return null;
-        const entry = logsCache.find(l => l.id === logId);
-        if (entry) {
-            updater(entry);
-            logsWriter.flush();
-            writeJsonAtomic(LOGS_FILE, { logs: logsCache });
-            return entry;
-        }
-        if (fs.existsSync(LOGS_ARCHIVE_DIR)) {
-            try {
-                const files = fs.readdirSync(LOGS_ARCHIVE_DIR)
-                    .filter(f => /^\d{4}-\d{2}\.json$/.test(f))
-                    .sort((a, b) => b.localeCompare(a));
-                for (const file of files) {
-                    const monthKey = file.slice(0, 7);
-                    const monthLogs = this.readArchiveMonth(monthKey);
-                    const archivedEntry = monthLogs.find(l => l.id === logId);
-                    if (archivedEntry) {
-                        updater(archivedEntry);
-                        this.writeArchiveMonth(monthKey, monthLogs);
-                        return archivedEntry;
-                    }
-                }
-            } catch (e) {
-                console.error('[DataStore] 更新归档日志失败', e);
-            }
-        }
-        return null;
-    }
-
-    getAllLogs() {
-        return logsCache;
-    }
-
-    getLogs(limit = 100, studentId = null) {
-        let list = logsCache;
-        if (studentId !== null && studentId !== undefined) {
-            const numId = Number(studentId);
-            list = list.filter(l => l.studentId === numId);
-        }
-        return list.slice(0, limit);
-    }
+    addLogsBatch(items = []) { return logStore.addLogsBatch(items); }
+    flushPendingSaves() { return logStore.flushPendingSaves(); }
+    getLogById(logId) { return logStore.getLogById(logId); }
+    updateLogById(logId, updater) { return logStore.updateLogById(logId, updater); }
+    getAllLogs() { return logStore.getAllLogs(); }
+    getLogs(limit = 100, studentId = null) { return logStore.getLogs(limit, studentId); }
 }
 
 module.exports = new DataStore();
