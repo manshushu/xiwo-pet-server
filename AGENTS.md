@@ -5,9 +5,9 @@
 ## 核心目录与文件
 - `src/server.js`：服务入口，默认监听 `3001`（支持 `PORT` 环境变量或 `data/config.json`），挂载 `/student`、`/teacher`、`/shared` 与 `/api/{auth,teacher,student,outfits,internal}`。
 - `src/routes/`：接口路由，含 `auth.js`、`student.js`（挂载 `student/{profile-social,pet-care,cosmetics-shop,wardrobe-gacha}.js`）、`teacher.js`、`outfits.js`、`training.js`、`internal.js`。
-- `src/services/`：核心业务层，含 `json-storage.js`（原子落盘与防抖合并）、`data-store.js`、`score-helper.js`、`ranking-helper.js`、`recovery-helper.js`、`security-helper.js`、`ai-review.js`、`decay.js`、`pwd-reset-queue.js`、`action-limiter.js`。
+- `src/services/`：核心业务层，含 `json-storage.js`（原子落盘与防抖合并）、`data-store.js`（及 `store/{pet-defaults,log-store,seat-trust,permissions-store}.js`）、`score-helper.js`、`ranking-helper.js`、`recovery-helper.js`、`security-helper.js`、`ai-review.js`、`decay.js`、`pwd-reset-queue.js`、`action-limiter.js`。
 - `src/ws/`：`ws-server.js` 与 `broadcaster.js`，负责大屏与学生端实时状态广播。
-- `src/public/`：前端静态资源，分 `student/`（`student-{core,courtyard,wardrobe,editor,social}.js`）、`teacher/`（`teacher-{core,classroom,audit,approvals}.js`）、`shared/`。
+- `src/public/`：前端静态资源，分 `student/`（`student-{core,courtyard,wardrobe,editor,social}.js`）、`teacher/`（`teacher-{core,classroom,audit,approvals}.js`）、`shared/`（`pet-renderer*.js`）。
 - `data/`：真实运行数据（`students.json`、`roster.json`、`outfits.json`、`config.json`、`permissions.json`、`logs.json`、`classes/*.json`）。
 - `scripts/`：控制台、保活服务、升级部署与打包脚本（`console.ps1`、`upgrade_deploy.ps1`、`build_update_pack.ps1`、`ConsoleLauncher.cs`、`UpgradeLauncher.cs`）。
 
