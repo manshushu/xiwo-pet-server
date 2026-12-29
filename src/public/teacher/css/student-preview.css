@@ -1,0 +1,13 @@
+[hidden]{display:none!important}
+.preview-readonly{background:#ECFDF5!important;border-color:#A7F3D0!important;border-bottom-color:var(--primary)!important;color:var(--primary-lip)!important;cursor:default}
+.preview-return{background:#EFF6FF!important;color:#1D4ED8!important;border-color:#BFDBFE!important;border-bottom-color:#60A5FA!important}
+#preview-actions .btn-dock{min-width:118px;justify-content:center}
+#preview-stage .courtyard-bg,#preview-stage .pet-hero-wrap,#preview-stage .btn-mini-act{cursor:default}
+#preview-error{min-width:320px}
+#preview-stage .pet-rig{pointer-events:none}
+.preview-collection-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(175px,1fr));gap:10px}
+.preview-category{font-size:15px;font-weight:800;margin:14px 0 8px}
+.preview-chip{padding:10px;background:#fff;border:2px solid var(--border-soft);border-bottom:4px solid var(--border-lip);border-radius:14px;font-size:13px;font-weight:700}
+.preview-chip.equipped{background:#ECFDF5;border-color:#A7F3D0;border-bottom-color:var(--primary)}
+.preview-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:14px}
+.nav-actions button:disabled{opacity:.45;cursor:not-allowed}

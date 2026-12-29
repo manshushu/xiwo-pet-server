@@ -1,0 +1,15 @@
+'use strict';
+const test=require('node:test'),assert=require('node:assert/strict');
+const {plan}=require('../scripts/reconcile-homework-rewards');
+const d='2026-12-23',today=d;
+const cls='六年级1班',cls2='六年级2班';
+const classes=new Map([[cls,{students:[{id:1,displayName:'01号 甲',pet:{}}]}],[cls2,{students:[{id:1,displayName:'01号 乙',pet:{}}]}]]);
+const sw=(c,h)=>({type:'class_switch',detail:'切换当前上课班级为「'+c+'」',fullTime:d+'T'+h+':00:00+08:00'});
+const log=(c,n,h,type,coins,meta)=>({type,studentId:1,studentName:n,detail:'+'+coins+'币',fullTime:d+'T'+h+':00:00+08:00',meta:{className:c,...meta}});
+const row=(c,n,status,h)=>({class_name:c,student_no:1,student_name:n,check_status:status,checked_at:d+' '+h+':00:00'});
+const base=[sw(cls,'08'),log(cls,'甲','08','homework_reward',10),log(cls,'甲','08','homework_good_reward',5),sw(cls2,'09')];
+test('same number across classes, only missing proven components',()=>{const p=plan({classes,today,logs:base,rows:[row(cls2,'乙','good','10'),row(cls2,'乙','passed','10')]});assert.equal(p.grants.length,1);assert.equal(p.grants[0].coins,15);});
+test('no repeat, wrong active class, wrong name or other-class log after grade',()=>{const p=plan({classes,today,logs:[...base,log(cls2,'乙','10','homework_reward',10),log(cls2,'乙','10','homework_good_reward',5)],rows:[row(cls2,'乙','good','10'),row(cls,'甲','excellent','10'),row(cls2,'错名','excellent','10')]});assert.equal(p.grants.length,0);});
+test('excellent partially paid due to prior good of other class',()=>{const p=plan({classes,today,logs:[...base,log(cls2,'乙','10','homework_reward',10),log(cls2,'乙','10','homework_excellent_reward',10)],rows:[row(cls2,'乙','excellent','10')]});assert.equal(p.grants[0].coins,5);});
+test('receipt prevents repeated historical or partial compensation',()=>{const p=plan({classes,today,logs:[...base,{...log(cls2,'乙','11','homework_reward_compensation',15),meta:{compensationKey:JSON.stringify([d,cls2,1])}}],rows:[row(cls2,'乙','good','10')]});assert.equal(p.grants.length,0);});
+test('never infer missing rewards without earlier same-number other-class reward',()=>{const p=plan({classes,today,logs:[sw(cls2,'09')],rows:[row(cls2,'乙','good','10')]});assert.equal(p.grants.length,0);});

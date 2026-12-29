@@ -21,7 +21,7 @@ Object.assign(TeacherApp.prototype, {
             : '';
         const unlock = student.homeworkUnlock;
         const hwUnlockHtml = unlock
-            ? `<span class="hw-unlock-badge ${unlock.level === 'excellent' ? 'excellent' : ''}" title="${this.escapeHtml(unlock.reason || '作业已检查通过')}">${unlock.level === 'excellent' ? '🌟 作业优秀' : '✅ 作业解锁'}</span>`
+            ? `<span class="hw-unlock-badge ${unlock.level === 'excellent' ? 'excellent' : ''}" title="${this.escapeHtml(unlock.reason || '作业已检查通过')}">${unlock.source === 'exam_submission' ? '✅ 交卷解锁' : unlock.level === 'excellent' ? '🌟 作业优秀' : '✅ 作业解锁'}</span>`
             : '';
 
         let fullnessColor = '#10b981';
@@ -350,7 +350,7 @@ Object.assign(TeacherApp.prototype, {
         if (unlockRow && unlockText) {
             if (student.homeworkUnlock) {
                 unlockRow.style.display = 'block';
-                const label = student.homeworkUnlock.level === 'excellent' ? '🌟 作业优秀（已解锁自由活动）' : '✅ 作业合格（已解锁自由活动）';
+                const label = student.homeworkUnlock.source === 'exam_submission' ? '✅ 考试已交卷（已解锁自由活动）' : student.homeworkUnlock.level === 'excellent' ? '🌟 作业优秀（已解锁自由活动）' : '✅ 作业合格（已解锁自由活动）';
                 unlockText.textContent = label;
             } else {
                 unlockRow.style.display = 'none';

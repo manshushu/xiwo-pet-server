@@ -16,6 +16,9 @@ if (-not (Test-Path $LogDir)) {
 $ServiceLog = Join-Path $LogDir 'service.log'
 $OutLog = Join-Path $LogDir 'server_stdout.log'
 $ErrLog = Join-Path $LogDir 'server_stderr.log'
+. (Join-Path $PSScriptRoot 'watchdog-diagnostics.ps1')
+$diagnostics = [hashtable]::Synchronized(@{ Stop = $false; Recent = @(); NodeId = 0 })
+$sampler = $null
 
 function Write-SvcLog($msg) {
     $ts = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
@@ -43,25 +46,66 @@ function Get-TargetPort {
     return 3001
 }
 
-function Stop-OrphanNode {
-    Get-CimInstance Win32_Process -Filter "Name='node.exe'" -ErrorAction SilentlyContinue | ForEach-Object {
-        if ($_.CommandLine -and ($_.CommandLine -like "*src*server.js*")) {
-            Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue
-        }
+function Invoke-PetProbe($port) {
+    $timer = [Diagnostics.Stopwatch]::StartNew()
+    $status = $null
+    $failure = $null
+    try {
+        $url = 'http://{0}:{1}/student/' -f [Net.IPAddress]::Loopback, $port
+        $resp = Invoke-WebRequest -Uri $url -UseBasicParsing -TimeoutSec 5 -ErrorAction Stop
+        $status = [int]$resp.StatusCode
+    } catch {
+        if ($_.Exception.Response) { $status = [int]$_.Exception.Response.StatusCode }
+        $failure = "$($_.Exception.GetType().Name) $($_.Exception.Status)"
+    }
+    return [pscustomobject]@{
+        at = (Get-Date).ToString('o')
+        elapsedMs = $timer.ElapsedMilliseconds
+        status = $status
+        error = $failure
+        ok = (-not $failure -and $status -ge 200 -and $status -lt 400)
     }
 }
 
-function Test-ServerHealthy($port) {
+function Write-PetIncident($reason) {
     try {
-        $resp = Invoke-WebRequest -Uri "http://127.0.0.1:$port/student/" -UseBasicParsing -TimeoutSec 5 -ErrorAction Stop
-        return ($resp.StatusCode -ge 200 -and $resp.StatusCode -lt 400)
+        $name = Save-PetIncident $LogDir $reason $proc $diagnostics $failures
+        Write-SvcLog "Captured $reason in diagnostics/$name"
     } catch {
-        return $false
+        Write-SvcLog "Incident capture failed: $($_.Exception.Message)"
+    }
+}
+
+function Update-PetSampler {
+    if ($sampler -and $sampler.Handle.IsCompleted) {
+        Write-SvcLog "Sampler stopped: $($sampler.Worker.Streams.Error | Select-Object -Last 1)"
+        $sampler.Worker.Dispose()
+        $script:sampler = $null
+    }
+    if (-not $sampler) {
+        try {
+            $script:sampler = Start-PetSampler $diagnostics (Join-Path $LogDir 'diagnostics')
+        } catch {
+            Write-SvcLog "Sampler start failed: $($_.Exception.Message)"
+        }
+    }
+    if ($diagnostics.Error -ne $script:lastSamplerError) {
+        $script:lastSamplerError = $diagnostics.Error
+        Write-SvcLog "Sampler status: $($diagnostics.Error)"
     }
 }
 
 try {
-    Stop-OrphanNode
+    # Only consider a previous server still holding this instance's port.
+    $port = Get-TargetPort
+    $owners = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue
+    foreach ($ownerId in ($owners.OwningProcess | Sort-Object -Unique)) {
+        if (-not $ownerId) { continue }
+        $old = Get-CimInstance Win32_Process -Filter "Name='node.exe' AND ProcessId=$ownerId" -ErrorAction SilentlyContinue
+        if ($old.CommandLine -match '\s"?src[\\/]server\.js"?\s*$') {
+            Stop-Process -Id $ownerId -Force -ErrorAction SilentlyContinue
+        }
+    }
 
     $bundledNode = Join-Path $AppDir 'runtime\node.exe'
     $nodeCmd = if (Test-Path $bundledNode) { $bundledNode } else { (Get-Command node.exe -ErrorAction SilentlyContinue).Source }
@@ -74,8 +118,8 @@ try {
 
     while ($true) {
         Rotate-Log $ServiceLog 5MB
-        Rotate-Log $OutLog 10MB
-        Rotate-Log $ErrLog 10MB
+        Rotate-Log $OutLog 0
+        Rotate-Log $ErrLog 0
 
         $port = Get-TargetPort
         Write-SvcLog "Starting src\server.js on port $port..."
@@ -87,8 +131,14 @@ try {
             -RedirectStandardError $ErrLog `
             -PassThru
 
+        # Retain the Windows process handle so ExitCode survives a short-lived server.
+        [void]$proc.Handle
         # Startup grace period before probing HTTP
-        $failCount = 0
+        $diagnostics.NodeId = $proc.Id
+        $diagnostics.LastProbe = $null
+        Update-PetSampler
+        $failures = @()
+        $forced = $false
         $graceRemaining = 15
         while (-not $proc.HasExited -and $graceRemaining -gt 0) {
             Start-Sleep -Seconds 3
@@ -99,28 +149,39 @@ try {
             Start-Sleep -Seconds 15
             if ($proc.HasExited) { break }
 
-            if (Test-ServerHealthy $port) {
-                $failCount = 0
+            Update-PetSampler
+            $probe = Invoke-PetProbe $port
+            $diagnostics.LastProbe = $probe
+            if ($probe.ok) {
+                if ($failures.Count) { Write-SvcLog "Health check recovered after $($failures.Count) failure(s)." }
+                $failures = @()
             } else {
-                $failCount++
-                Write-SvcLog "Health check failed ($failCount/3) on http://127.0.0.1:$port/student/"
-                if ($failCount -ge 3) {
+                $failures += $probe
+                Write-SvcLog "Health check failed ($($failures.Count)/3) PID=$($proc.Id) port=$port ms=$($probe.elapsedMs) http=$($probe.status) error=$($probe.error)"
+                if ($failures.Count -ge 3 -and -not $proc.HasExited) {
+                    Write-PetIncident 'unresponsive'
                     Write-SvcLog "Server unresponsive for 3 consecutive checks. Killing PID $($proc.Id) to restart..."
-                    try { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue } catch {}
-                    Stop-OrphanNode
+                    try {
+                        $proc.Kill()
+                        $forced = $true
+                    } catch {
+                        Write-SvcLog "Stop failed: $($_.Exception.Message)"
+                    }
+                    if (-not $proc.WaitForExit(3000)) { continue }
                     break
                 }
             }
         }
 
-        if ($proc.HasExited) {
-            Write-SvcLog "node.exe exited with code $($proc.ExitCode). Restarting in 3s..."
-        } else {
-            Write-SvcLog "Restarting unresponsive server in 3s..."
-        }
+        $proc.WaitForExit()
+        if (-not $forced) { Write-PetIncident 'process-exit' }
+        Write-SvcLog "node.exe exited with code $($proc.ExitCode). Restarting in 3s..."
+        $proc.Dispose()
         Start-Sleep -Seconds 3
     }
 } finally {
+    $diagnostics.Stop = $true
+    if ($sampler) { $sampler.Worker.Stop(); $sampler.Worker.Dispose() }
     try { $mutex.ReleaseMutex() } catch {}
     try { $mutex.Dispose() } catch {}
 }

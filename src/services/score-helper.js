@@ -180,7 +180,8 @@ function applyStudentScoreChange(studentId, options = {}) {
         `${params.reason} (${params.scoreDesc}, ${params.fDelta >= 0 ? '+' : ''}${params.fDelta}%饱腹)`,
         student.id,
         student.displayName,
-        params.operator
+        params.operator,
+        options.logMeta || null
     );
     broadcaster.broadcastScoreUpdate(student, params.reason, params.actualCoins, params.fDelta, params.resolvedSource);
 

@@ -5,7 +5,10 @@ Object.assign(TeacherApp.prototype, {
             requests: Array.isArray(data?.requests) ? data.requests : [],
             trustedCount: Number(data?.trustedCount) || 0,
             reviewCount: Number(data?.reviewCount) || 0,
-            totalCount: Number(data?.totalCount) || 0
+            totalCount: Number(data?.totalCount) || 0,
+            autoApproveEnabled: Boolean(data?.autoApproveEnabled),
+            autoApprovedCount: Number(data?.autoApprovedCount) || 0,
+            recentAutoApproved: Array.isArray(data?.recentAutoApproved) ? data.recentAutoApproved : []
         };
         this.pwdResetQueue = next;
         this.updatePwdResetBadge();
@@ -18,6 +21,7 @@ Object.assign(TeacherApp.prototype, {
 
     updatePwdResetBadge() {
         const total = this.pwdResetQueue?.totalCount || 0;
+        const autoEnabled = Boolean(this.pwdResetQueue?.autoApproveEnabled);
         const badge = document.getElementById('pwd-reset-badge');
         const btn = document.getElementById('btn-pwd-reset-queue');
         if (badge) {
@@ -26,6 +30,9 @@ Object.assign(TeacherApp.prototype, {
         }
         if (btn) {
             btn.classList.toggle('has-pending', total > 0);
+            btn.title = autoEnabled
+                ? '当前为自动审批模式（点击查看拦截项或切换为手动审批）'
+                : '当前为手动审批模式（点击查看并审批学生密码重置申请）';
         }
         this.updateTitleAlertState();
     },
@@ -264,14 +271,44 @@ Object.assign(TeacherApp.prototype, {
         if (modal) modal.classList.add('active');
     },
 
+    async togglePwdResetAutoApprove(enabled) {
+        const { ok, authExpired, networkError, data } = await this.apiFetch('/api/teacher/pwd-reset-requests/auto-approve', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ enabled: Boolean(enabled) })
+        });
+        if (ok && data?.success) {
+            this.applyPwdResetQueueState(data);
+            this.showToast(data.message || (enabled ? '已开启自动审批' : '已切换为手动审批'), 'success');
+        } else if (!authExpired && !networkError) {
+            this.showToast(data?.message || '切换审批模式失败', 'error');
+        }
+    },
+
     renderPwdResetModal() {
         const body = document.getElementById('pwd-reset-modal-body');
         if (!body) return;
+        const autoEnabled = Boolean(this.pwdResetQueue?.autoApproveEnabled);
         const list = this.pwdResetQueue?.requests || [];
-        if (list.length === 0) {
-            body.innerHTML = '<div style="text-align:center; color:var(--text-muted); padding:28px;">暂无待审批的密码重置申请</div>';
-            return;
-        }
+        const recentAuto = this.pwdResetQueue?.recentAutoApproved || [];
+        const autoCount = this.pwdResetQueue?.autoApprovedCount || recentAuto.length;
+
+        const modeBarHtml = `
+            <div class="pwd-reset-mode-bar">
+                <div class="pwd-reset-mode-info">
+                    <div class="pwd-reset-mode-title">审批模式：${autoEnabled ? '自动审批' : '手动审批'}</div>
+                    <div class="pwd-reset-mode-desc">${
+                        autoEnabled
+                            ? '已验证且唯一的常用设备自动通过；共享 IP 仅作记录。首次验证、换机、重复设备及 30 分钟内重复申请由老师审批。'
+                            : '所有学生的密码重置申请均进入下方队列，等待老师核对后手动批准。'
+                    }</div>
+                </div>
+                <div class="pwd-reset-mode-switch" role="group" aria-label="密码重置审批模式">
+                    <button type="button" class="pwd-reset-mode-btn${!autoEnabled ? ' is-active' : ''}" onclick="window.teacherApp.togglePwdResetAutoApprove(false)">手动审批</button>
+                    <button type="button" class="pwd-reset-mode-btn${autoEnabled ? ' is-active is-auto' : ''}" onclick="window.teacherApp.togglePwdResetAutoApprove(true)">自动审批</button>
+                </div>
+            </div>
+        `;
 
         const renderRow = (item) => {
             const safeName = this.escapeHtml(item.displayName || item.username || '');
@@ -279,17 +316,29 @@ Object.assign(TeacherApp.prototype, {
             const ipText = item.ip ? this.escapeHtml(item.ip) : '未知IP';
             const timeText = item.requestedAt ? new Date(item.requestedAt).toLocaleTimeString('zh-CN', { hour12: false }) : '';
 
-            const tagClass='is-unbound';
-            const seatLabel = item.isTrusted ? '常用机位记录' : item.shortDeviceId ? '机位记录仅供参考' : '暂无机位记录';
+            const trustLevel = item.trustLevel || 'unbound';
+            const tagClass = trustLevel === 'conflict'
+                ? 'is-conflict'
+                : trustLevel === 'mismatch'
+                    ? 'is-mismatch'
+                    : trustLevel === 'trusted'
+                        ? 'is-trusted'
+                        : 'is-unbound';
+            const rowClass = trustLevel === 'conflict' ? ' is-conflict' : '';
+            const seatLabel = item.trustLabel || (item.isTrusted ? '本人常用机位' : '待核验');
+            const interceptHtml = item.interceptReason
+                ? `<div class="pwd-reset-warning">拦截原因：${this.escapeHtml(item.interceptReason)}</div>`
+                : '';
             const approveLabel = '批准设密';
             return `
-                <div class="pwd-reset-item">
+                <div class="pwd-reset-item${rowClass}">
                     <div class="pwd-reset-info">
                         <div class="pwd-reset-name">
                             <span>${safeName}</span>
                             <span class="pwd-reset-tag ${tagClass}">${this.escapeHtml(seatLabel)}</span>
                         </div>
                         <div class="pwd-reset-meta">机器码 ${shortDev} · IP ${ipText} · ${timeText}</div>
+                        ${interceptHtml}
                     </div>
                     <div class="pwd-reset-actions">
                         <button class="score-btn btn-plus" style="padding:6px 12px; font-size:12px;" onclick="window.teacherApp.approvePwdReset(${Number(item.studentId)})">${approveLabel}</button>
@@ -299,7 +348,38 @@ Object.assign(TeacherApp.prototype, {
             `;
         };
 
-        body.innerHTML = '<div class="pwd-reset-section"><div class="pwd-reset-section-head"><span>核对学生后批准，机位只作记录</span><button type="button" class="score-btn btn-plus" id="btn-approve-listed-resets">一键批准</button></div><div class="pwd-reset-list">' + list.map(renderRow).join('') + '</div></div>';
+        const queueHtml = list.length === 0
+            ? '<div style="text-align:center; color:var(--text-muted); padding:28px;">暂无待手动审批的密码重置申请</div>'
+            : '<div class="pwd-reset-section"><div class="pwd-reset-section-head"><span>核对学生后批准，机位只作记录</span><button type="button" class="score-btn btn-plus" id="btn-approve-listed-resets">一键批准</button></div><div class="pwd-reset-list">' + list.map(renderRow).join('') + '</div></div>';
+
+        const autoHistoryHtml = recentAuto.length > 0
+            ? `
+                <details class="pwd-reset-auto-history">
+                    <summary>本节课已自动通过（${autoCount}）</summary>
+                    <div class="pwd-reset-list">
+                        ${recentAuto.map(item => {
+                            const safeName = this.escapeHtml(item.displayName || item.username || '');
+                            const label = this.escapeHtml(item.trustLabel || '自动通过');
+                            const ipText = item.ip ? this.escapeHtml(item.ip) : '未知IP';
+                            const timeText = item.approvedAt ? new Date(item.approvedAt).toLocaleTimeString('zh-CN', { hour12: false }) : '';
+                            return `
+                                <div class="pwd-reset-item">
+                                    <div class="pwd-reset-info">
+                                        <div class="pwd-reset-name">
+                                            <span>${safeName}</span>
+                                            <span class="pwd-reset-tag is-trusted">${label}</span>
+                                        </div>
+                                        <div class="pwd-reset-meta">IP ${ipText} · ${timeText}</div>
+                                    </div>
+                                </div>
+                            `;
+                        }).join('')}
+                    </div>
+                </details>
+            `
+            : '';
+
+        body.innerHTML = modeBarHtml + queueHtml + autoHistoryHtml;
         const bulkButton = body.querySelector('#btn-approve-listed-resets');
         const studentIds = list.map(item => Number(item.studentId));
         if (bulkButton) {

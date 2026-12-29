@@ -5,6 +5,7 @@ const crypto = require('node:crypto');
 const dataStore = require('../services/data-store');
 const broadcaster = require('../ws/broadcaster');
 const pwdResetQueue = require('../services/pwd-reset-queue');
+const recoveryDevice = require('../services/recovery-device-proof');
 const {
     getClientIp,
     getClientDeviceId,
@@ -85,7 +86,7 @@ router.post('/student/login', async (req, res) => {
     }
 
     clearLoginFailure(clientIp, username);
-    dataStore.recordStudentSeat(student.id, { ip: clientIp, deviceId });
+    recoveryDevice.enrollVerifiedDevice(dataStore, res, student, { ip: clientIp, deviceId, className: trainingClass });
     const mustChangePassword = false;
     primeDefaultPasswordCache(student.passwordHash, defaultPwd, mustChangePassword);
 
@@ -175,6 +176,8 @@ router.post('/student/change-password', async (req, res) => {
         return res.status(401).json({ success: false, message: '未登录' });
     }
 
+    const trainingClass = String(dataStore.getConfig().className || '');
+    if (req.session.trainingClass !== trainingClass) return res.status(409).json({ success: false, message: '班级刚切换，请重新登录' });
     const { oldPassword, newPassword } = req.body;
     const defaultPwd = dataStore.getConfig().defaultStudentPassword || '123';
     const pwdCheck = validateNewStudentPassword(newPassword, defaultPwd);
@@ -194,11 +197,13 @@ router.post('/student/change-password', async (req, res) => {
 
     const clientIp = getClientIp(req);
     const deviceId = getClientDeviceId(req);
-    student.passwordHash = await bcrypt.hash(pwdCheck.password, 8);
+    const nextPasswordHash = await bcrypt.hash(pwdCheck.password, 8);
+    if (trainingClass !== String(dataStore.getConfig().className || '')) return res.status(409).json({ success: false, message: '班级刚切换，请重新登录' });
+    student.passwordHash = nextPasswordHash;
     primeDefaultPasswordCache(student.passwordHash, defaultPwd, false);
     req.session.mustChangePassword = false;
     dataStore.saveStudents();
-    dataStore.recordStudentSeat(student.id, { ip: clientIp, deviceId });
+    recoveryDevice.enrollVerifiedDevice(dataStore, res, student, { ip: clientIp, deviceId, className: trainingClass });
     dataStore.addLog(
         'pwd_change',
         `学生自行修改了登录密码（IP: ${clientIp || '未知'}）`,
@@ -229,15 +234,28 @@ router.post('/student/reset-request', (req, res) => {
     const clientIp = getClientIp(req);
     const deviceId = getClientDeviceId(req);
     req.session.recoveryBinding ||= crypto.randomBytes(32).toString('hex');
-    const result = pwdResetQueue.submitRequest(student, { ip: clientIp, deviceId, binding: req.session.recoveryBinding });
+    const className = String(dataStore.getConfig().className || '');
+    const deviceProof = recoveryDevice.readDeviceProof(req, className);
+    const result = pwdResetQueue.submitRequest(student, { ip: clientIp, deviceId, binding: req.session.recoveryBinding, deviceProof });
     if (!result.ok) {
         return res.status(400).json({ success: false, message: result.message || '提交申请失败' });
     }
 
     broadcaster.broadcastToTeachers('pwd_reset_queue_update', pwdResetQueue.getPendingList());
+    if (result.autoApproved && result.resetToken) {
+        return res.json({
+            success: true,
+            autoApproved: true,
+            status: 'approved',
+            resetToken: result.resetToken,
+            alreadyPending: Boolean(result.alreadyPending),
+            message: '已自动通过验证，请直接设置新密码'
+        });
+    }
     return res.json({
         success: true,
         alreadyPending: result.alreadyPending,
+        status: result.status || 'pending',
         message: result.alreadyPending
             ? '已提交过重置申请，请等待老师在控制台批准'
             : '已向老师发送重置申请，请稍候，老师批准后本页会自动弹出设密窗口'
@@ -284,7 +302,9 @@ router.post('/student/complete-reset', (req, res) => {
 
     const clientIp = getClientIp(req);
     const deviceId = getClientDeviceId(req);
-    const tokenCheck = pwdResetQueue.consumeResetToken(student, resetToken, { binding: req.session.recoveryBinding });
+    const className = String(dataStore.getConfig().className || '');
+    const deviceProof = recoveryDevice.readDeviceProof(req, className);
+    const tokenCheck = pwdResetQueue.consumeResetToken(student, resetToken, { binding: req.session.recoveryBinding, deviceId, deviceProof });
     if (!tokenCheck.valid) {
         return res.status(400).json({ success: false, message: tokenCheck.message });
     }
@@ -292,7 +312,12 @@ router.post('/student/complete-reset', (req, res) => {
     student.passwordHash = bcrypt.hashSync(pwdCheck.password, 8);
     dataStore.saveStudents();
     clearLoginFailure(clientIp, student.username);
-    dataStore.recordStudentSeat(student.id, { ip: clientIp, deviceId });
+    if (tokenCheck.approvedDeviceId && tokenCheck.approvedDeviceId === deviceId) {
+        recoveryDevice.enrollVerifiedDevice(dataStore, res, student, { ip: clientIp, deviceId, className });
+    } else {
+        delete student.recoveryDeviceProof;
+        dataStore.saveStudents();
+    }
 
     req.session.role = 'student';
     req.session.studentId = student.id;
@@ -303,11 +328,13 @@ router.post('/student/complete-reset', (req, res) => {
 
     dataStore.addLog(
         'pwd_change',
-        `学生经老师批准重置后设置了新密码并登录（IP: ${clientIp || '未知'}）`,
+        tokenCheck.autoApproved
+            ? `学生经系统自动批准重置后设置了新密码并登录（IP: ${clientIp || '未知'}）`
+            : `学生经老师批准重置后设置了新密码并登录（IP: ${clientIp || '未知'}）`,
         student.id,
         student.displayName,
         student.displayName,
-        { ip: clientIp, deviceId }
+        { ip: clientIp, deviceId, autoApproved: Boolean(tokenCheck.autoApproved) }
     );
 
     return res.json({

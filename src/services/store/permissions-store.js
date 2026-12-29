@@ -156,7 +156,7 @@ function createPermissionsStore({ permissionsFile, getLocalDateKey }) {
         return permissionsCache.studentHomeworkStates;
     }
 
-    function grantStudentUnlock(studentId, { level = 'passed', reason = '作业检查通过', source = 'auto' } = {}) {
+    function grantStudentUnlock(studentId, { level = 'passed', reason = '作业检查通过', source = 'auto', updateHomeworkState = true } = {}) {
         if (studentId === undefined || studentId === null) return null;
         if (!permissionsCache.studentUnlocks || typeof permissionsCache.studentUnlocks !== 'object' || Array.isArray(permissionsCache.studentUnlocks)) {
             permissionsCache.studentUnlocks = {};
@@ -177,7 +177,7 @@ function createPermissionsStore({ permissionsFile, getLocalDateKey }) {
             unlockedAt: nowIso
         };
         permissionsCache.studentUnlocks[key] = record;
-        permissionsCache.studentHomeworkStates[key] = {
+        if (updateHomeworkState) permissionsCache.studentHomeworkStates[key] = {
             studentId: Number(studentId),
             status: normalizedLevel,
             feedback: record.reason,

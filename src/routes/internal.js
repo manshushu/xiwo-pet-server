@@ -3,6 +3,8 @@ const router = express.Router();
 const dataStore = require('../services/data-store');
 const broadcaster = require('../ws/broadcaster');
 const { applyStudentScoreChange } = require('../services/score-helper');
+const { createHomeworkRewardLedger, normalizeClassName } = require('../services/homework-reward-ledger');
+const rewardLedger = createHomeworkRewardLedger(dataStore);
 
 // 仅允许本机回环地址调用内部联动接口，防止局域网学生机伪造发奖
 function requireLocalhost(req, res, next) {
@@ -13,46 +15,24 @@ function requireLocalhost(req, res, next) {
     return res.status(403).json({ success: false, message: '内部接口仅允许本机调用' });
 }
 
-function normalizeClassName(name) {
-    return String(name || '')
-        .replace(/[\s()（）【】[\]]+/g, '')
-        .trim();
-}
-
-function getLocalDateKey(date = new Date()) {
-    const y = date.getFullYear();
-    const m = String(date.getMonth() + 1).padStart(2, '0');
-    const d = String(date.getDate()).padStart(2, '0');
-    return `${y}-${m}-${d}`;
-}
-
 function hasHomeworkLogToday(studentId, logType) {
-    const todayKey = getLocalDateKey();
-    const logs = dataStore.getLogs(500, studentId);
-    return logs.some(entry => {
-        if (entry.type !== logType || !entry.fullTime) return false;
-        return getLocalDateKey(new Date(entry.fullTime)) === todayKey;
-    });
+    const student = dataStore.getStudentById(studentId);
+    return rewardLedger.has(dataStore.getConfig().className, student, logType);
 }
-
 function hasHomeworkRewardToday(studentId) {
     return hasHomeworkLogToday(studentId, 'homework_reward');
 }
-
 function hasHomeworkGoodRewardToday(studentId) {
     return hasHomeworkLogToday(studentId, 'homework_good_reward');
 }
-
 function hasHomeworkExcellentRewardToday(studentId) {
     return hasHomeworkLogToday(studentId, 'homework_excellent_reward');
 }
-
-function getHomeworkRewardCoinsToday(studentId) {
-    let total = 0;
-    if (hasHomeworkRewardToday(studentId)) total += 10;
-    if (hasHomeworkGoodRewardToday(studentId)) total += 5;
-    if (hasHomeworkExcellentRewardToday(studentId)) total += 10;
-    return total;
+function grantHomeworkReward(studentId, options) {
+    const className = dataStore.getConfig().className;
+    const result = applyStudentScoreChange(studentId, {...options, logMeta:{className}});
+    if (result?.student) rewardLedger.record(className, result.student, options.logType);
+    return result;
 }
 
 function resolveCurrentClassStudent(className, studentNo) {
@@ -80,6 +60,21 @@ function resolveCurrentClassStudent(className, studentNo) {
 }
 
 router.use(requireLocalhost);
+
+// Successful exam submission permits activity only; never grant coins or homework grade.
+router.post('/exam-submitted', (req, res) => {
+    const { className, studentNo } = req.body || {};
+    const resolved = resolveCurrentClassStudent(className, studentNo);
+    if (resolved.errorStatus) return res.status(resolved.errorStatus).json({ success: false, message: resolved.errorMessage });
+    if (resolved.reason) return res.json({ success: true, applied: false, ...resolved });
+    const { student } = resolved;
+    const existing = dataStore.getActiveStudentUnlock(student.id);
+    if (existing) return res.json({ success: true, applied: true, unlocked: true, alreadyUnlocked: true });
+    const unlock = dataStore.grantStudentUnlock(student.id, { reason: '考试已交卷', source: 'exam_submission', updateHomeworkState: false });
+    broadcaster.sendToStudent(student.id, 'personal_unlock_update', { unlocked: true, unlock, source: 'exam_submission', message: '考试已交卷，小宠物已开放自由活动！' });
+    broadcaster.broadcastToTeachers('homework_unlock_update', { studentId: student.id, displayName: student.displayName, unlock });
+    return res.json({ success: true, applied: true, unlocked: true });
+});
 
 // 作业收发平台提交成功后的自动发奖接口（兼容旧版调用）
 router.post('/homework-reward', (req, res) => {
@@ -115,7 +110,7 @@ router.post('/homework-reward', (req, res) => {
     }
 
     const coinsReward = 2;
-    const result = applyStudentScoreChange(student.id, {
+    const result = grantHomeworkReward(student.id, {
         coinsDelta: coinsReward,
         fullnessDelta: 0,
         reason: '课堂作业提交奖励',
@@ -180,7 +175,7 @@ router.post('/homework-status', (req, res) => {
         let coinsAdded = 0;
         let latestPet = student.pet;
         if (!hasHomeworkRewardToday(student.id)) {
-            const rewardRes = applyStudentScoreChange(student.id, {
+            const rewardRes = grantHomeworkReward(student.id, {
                 coinsDelta: 2,
                 fullnessDelta: 0,
                 reason: '课堂作业检查合格奖励',
@@ -233,7 +228,7 @@ router.post('/homework-status', (req, res) => {
         let coinsAdded = 0;
         let latestPet = student.pet;
         if (!hasHomeworkRewardToday(student.id)) {
-            const baseRes = applyStudentScoreChange(student.id, {
+            const baseRes = grantHomeworkReward(student.id, {
                 coinsDelta: 2,
                 fullnessDelta: 0,
                 reason: '课堂作业检查合格奖励',
@@ -245,7 +240,7 @@ router.post('/homework-status', (req, res) => {
             latestPet = baseRes?.student?.pet || latestPet;
         }
         if (!hasHomeworkGoodRewardToday(student.id) && !hasHomeworkExcellentRewardToday(student.id)) {
-            const goodRes = applyStudentScoreChange(student.id, {
+            const goodRes = grantHomeworkReward(student.id, {
                 coinsDelta: 1,
                 fullnessDelta: 0,
                 reason: '课堂作业良好奖励',
@@ -298,7 +293,7 @@ router.post('/homework-status', (req, res) => {
         let coinsAdded = 0;
         let latestPet = student.pet;
         if (!hasHomeworkRewardToday(student.id)) {
-            const baseRes = applyStudentScoreChange(student.id, {
+            const baseRes = grantHomeworkReward(student.id, {
                 coinsDelta: 2,
                 fullnessDelta: 0,
                 reason: '课堂作业检查合格奖励',
@@ -312,7 +307,7 @@ router.post('/homework-status', (req, res) => {
         if (!hasHomeworkExcellentRewardToday(student.id)) {
             const alreadyGood = hasHomeworkGoodRewardToday(student.id);
             const bonusPoints = alreadyGood ? 2 : 3;
-            const bonusRes = applyStudentScoreChange(student.id, {
+            const bonusRes = grantHomeworkReward(student.id, {
                 coinsDelta: bonusPoints,
                 fullnessDelta: 0,
                 reason: '课堂作业优秀奖励',

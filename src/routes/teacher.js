@@ -62,6 +62,7 @@ function requireTeacher(req, res, next) {
     });
 }
 
+router.use('/student-preview', require('./teacher-student-preview'));
 router.use(requireTeacher);
 router.use('/training', require('./training').teacher);
 
@@ -311,6 +312,28 @@ router.post('/student/reset-pwd', (req, res) => {
 router.get('/pwd-reset-requests', (req, res) => {
     const queue = pwdResetQueue.getPendingList();
     res.json({ success: true, ...queue });
+});
+
+// 切换密码重置自动审批 / 手动审批模式
+router.post('/pwd-reset-requests/auto-approve', (req, res) => {
+    const enabled = Boolean(req.body?.enabled);
+    dataStore.updateConfig({ pwdResetAutoApprove: enabled });
+    dataStore.addLog(
+        'settings_update',
+        enabled ? '开启了学生密码重置自动审批' : '将学生密码重置切换为手动审批',
+        null,
+        null,
+        '教师'
+    );
+    const queue = pwdResetQueue.getPendingList();
+    broadcaster.broadcastToTeachers('pwd_reset_queue_update', queue);
+    res.json({
+        success: true,
+        message: enabled
+            ? '已开启自动审批（仅已验证的独占常用设备自动通过；共享IP只记录，首次、换机或重复设备转人工）'
+            : '已切换为手动审批',
+        ...queue
+    });
 });
 
 // 批准单条密码重置申请（自动重置为初始密码并更新常用机位）

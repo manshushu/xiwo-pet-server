@@ -45,12 +45,15 @@ test('test server: 50 Scratch tasks, tiered rewards, evidence, persistence and q
     t.after(async()=>{await stop();fs.rmSync(dir,{recursive:true,force:true});});
     await boot();
     function client(){
-        let cookie='';
+        const cookies=new Map();
         return async (url,body)=>{
-            const headers=cookie?{Cookie:cookie}:{};
+            const headers=cookies.size?{Cookie:[...cookies].map(([name,value])=>name+'='+value).join('; ')}:{};
             if(body!==undefined) headers['Content-Type']='application/json';
             const response=await fetch(base+url,{method:body===undefined?'GET':'POST',headers,body:body===undefined?undefined:JSON.stringify(body)});
-            if(response.headers.get('set-cookie'))cookie=response.headers.get('set-cookie').split(';')[0];
+            for(const header of response.headers.getSetCookie()){
+                const pair=header.split(';')[0], eq=pair.indexOf('=');
+                if(eq>0){const name=pair.slice(0,eq), value=pair.slice(eq+1);if(value)cookies.set(name,value);else cookies.delete(name);}
+            }
             return {status:response.status,data:await response.json()};
         };
     }

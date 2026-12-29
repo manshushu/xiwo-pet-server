@@ -879,3 +879,89 @@ body {
     gap: 8px;
     flex-shrink: 0;
 }
+
+.pwd-reset-mode-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    padding: 12px 14px;
+    border: 1.5px solid #E2E8F0;
+    border-radius: 14px;
+    background: #F8FAFC;
+    flex-wrap: wrap;
+}
+
+.pwd-reset-mode-info {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 220px;
+    flex: 1;
+}
+
+.pwd-reset-mode-title {
+    font-size: 13px;
+    font-weight: 800;
+    color: #0F172A;
+}
+
+.pwd-reset-mode-desc {
+    font-size: 12px;
+    color: #475569;
+    line-height: 1.45;
+}
+
+.pwd-reset-mode-switch {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px;
+    border-radius: 10px;
+    background: #E2E8F0;
+    flex-shrink: 0;
+}
+
+.pwd-reset-mode-btn {
+    border: none;
+    background: transparent;
+    color: #475569;
+    font-size: 12px;
+    font-weight: 700;
+    padding: 6px 12px;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease;
+}
+
+.pwd-reset-mode-btn.is-active {
+    background: #FFFFFF;
+    color: #0F172A;
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+.pwd-reset-mode-btn.is-active.is-auto {
+    background: #059669;
+    color: #FFFFFF;
+}
+
+.pwd-reset-auto-history {
+    border: 1.5px solid #E2E8F0;
+    border-radius: 14px;
+    background: #FFFFFF;
+    overflow: hidden;
+}
+
+.pwd-reset-auto-history summary {
+    padding: 10px 14px;
+    font-size: 13px;
+    font-weight: 800;
+    color: #065F46;
+    background: #ECFDF5;
+    cursor: pointer;
+    user-select: none;
+}
+
+.pwd-reset-auto-history[open] summary {
+    border-bottom: 1px solid #A7F3D0;
+}

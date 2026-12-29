@@ -26,7 +26,15 @@ class TeacherApp {
     }
 
     async init() {
-        this.pwdResetQueue = { requests: [], trustedCount: 0, reviewCount: 0, totalCount: 0 };
+        this.pwdResetQueue = {
+            requests: [],
+            trustedCount: 0,
+            reviewCount: 0,
+            totalCount: 0,
+            autoApproveEnabled: false,
+            autoApprovedCount: 0,
+            recentAutoApproved: []
+        };
         this.initApprovalAlerts();
         this.bindLifecycleEvents();
         this.bindShortcuts();
@@ -436,7 +444,7 @@ class TeacherApp {
                 this.renderGrid();
             }
             if (data.unlock && data.displayName) {
-                const label = data.unlock.level === 'excellent' ? '作业优秀并解锁自由活动' : '作业合格并解锁自由活动';
+                const label = data.unlock.source === 'exam_submission' ? '考试交卷并解锁自由活动' : data.unlock.level === 'excellent' ? '作业优秀并解锁自由活动' : '作业合格并解锁自由活动';
                 this.setTicker(`✅ ${data.displayName} ${label}`);
             }
         }

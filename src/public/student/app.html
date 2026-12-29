@@ -7,6 +7,7 @@
     <link rel="stylesheet" href="/shared/css/pet.css">
     <link rel="stylesheet" href="/shared/css/themes.css">
     <link rel="stylesheet" href="/student/css/student.css">
+    <link rel="stylesheet" href="/student/css/student-growth.css">
 </head>
 <body>
     <!-- 顶部森友会风状态导航栏 -->
@@ -363,14 +364,21 @@
         </div>
     </div>
 
-    <!-- 弹窗 5: 成长记录日志 -->
+    <!-- 个人足迹：成长史与原有积分和互动流水 -->
     <div class="modal-overlay" id="modal-logs">
-        <div class="modal-box" style="max-width: 560px;">
+        <div class="modal-box" style="max-width:960px;">
             <div class="modal-header">
-                <span class="modal-title">📜 个人课堂积分与互动足迹</span>
+                <div><span class="modal-title">📜 个人足迹</span><span id="growth-semester" class="growth-sub" style="margin-left:12px"></span></div>
                 <button class="modal-close" onclick="window.studentApp.closeModal('modal-logs')">&times;</button>
             </div>
-            <div class="modal-body" id="student-logs-list" style="display:flex; flex-direction:column; gap:8px;"></div>
+            <div class="modal-body">
+                <div class="growth-tabs" role="tablist" aria-label="个人足迹">
+                    <button type="button" class="btn-nav active" id="growth-tab" role="tab" aria-selected="true">🌱 成长史</button>
+                    <button type="button" class="btn-nav" id="growth-logs-tab" role="tab" aria-selected="false">📋 积分与互动记录</button>
+                </div>
+                <div id="growth-panel" role="tabpanel"></div>
+                <div id="growth-logs-panel" role="tabpanel" hidden><div id="student-logs-list" style="display:flex;flex-direction:column;gap:8px;"></div></div>
+            </div>
         </div>
     </div>
 
@@ -505,5 +513,6 @@
     <script src="/student/js/student-editor.js"></script>
     <script src="/student/js/student-social.js"></script>
     <script src="/student/js/student.js"></script>
+    <script src="/student/js/student-growth.js"></script>
 </body>
 </html>

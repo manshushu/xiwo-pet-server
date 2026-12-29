@@ -382,7 +382,10 @@ class StudentApp {
             banner.classList.add('mode-interactive');
             if (isPersonalHomeworkUnlock) {
                 const unlockLevel = this.personalUnlock?.level || 'passed';
-                if (unlockLevel === 'excellent') {
+                if (this.personalUnlock?.source === 'exam_submission') {
+                    icon.textContent = '✅';
+                    text.textContent = '考试已交卷！你的小宠物已专属开放自由活动！';
+                } else if (unlockLevel === 'excellent') {
                     icon.textContent = '🌟';
                     text.textContent = '作业获评优秀！你的小宠物已专属开放自由活动（喂食、抚摸、换装与串门）！';
                 } else if (unlockLevel === 'good') {
@@ -558,7 +561,7 @@ class StudentApp {
             this.personalUnlock = data?.unlocked
                 ? (data.unlock || { level: data.level || 'passed', reason: data.feedback || '' })
                 : null;
-            this.homeworkState = data?.unlocked
+            if (data?.source !== 'exam_submission') this.homeworkState = data?.unlocked
                 ? { status: data.level || 'passed', feedback: data.feedback || '' }
                 : { status: data?.level || 'revoked', feedback: data?.feedback || '' };
             if (!data?.unlocked && this.getEffectiveMode() === 'class' && this.visitingHost) {

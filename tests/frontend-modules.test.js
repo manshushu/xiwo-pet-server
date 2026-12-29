@@ -99,11 +99,12 @@ test('teacher index.html loads modular TeacherApp scripts with full method parit
         prefix: '/teacher/js/',
         className: 'TeacherApp'
     });
-    assert.equal(methods.length, 97);
+    assert.equal(methods.length, 98);
     for (const expected of [
         'init', 'apiFetch', 'initWebSocket', 'renderGrid', 'applyBatchScore',
         'switchMode', 'openRandomPicker', 'openOutfitReviewModal', 'loadAuditLogs',
-        'openTeacherLeaderboard', 'fetchPwdResetQueue', 'approvePwdReset'
+        'openTeacherLeaderboard', 'fetchPwdResetQueue', 'approvePwdReset',
+        'togglePwdResetAutoApprove'
     ]) {
         assert.ok(methods.includes(expected), `TeacherApp 缺少方法 ${expected}`);
     }

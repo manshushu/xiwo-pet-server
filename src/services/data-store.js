@@ -73,7 +73,7 @@ function loadRosterData() {
 let studentsCache = [];
 let outfitsCache = [];
 let configCache = {
-    port: 3000,
+    port: 3001,
     className: '七年级(1)班',
     adoptionMode: 'choose', // 'choose' | 'draw'
     visibleBoards: ['honor', 'darkhorse', 'collection', 'popularity'],
@@ -230,7 +230,7 @@ class DataStore {
 
     getSafeStudent(student) {
         if (!student) return null;
-        const { passwordHash, trainingCompleted, ...safe } = student;
+        const { passwordHash, recoveryDeviceProof, trainingCompleted, adventureState, ...safe } = student;
         if (safe.pet) {
             safe.pet = this.normalizePetCosmetics(safe.pet);
         }
@@ -298,6 +298,23 @@ class DataStore {
     getDataDirectory() { return DATA_DIR; }
 
     // Keep the reward and the completion marker in the same atomic active-class record.
+    // Commit adventure progress and coins as one persisted student snapshot.
+    commitAdventureMutation(id, updater) {
+        const index = studentsCache.findIndex(s => s.id === Number(id));
+        if (index < 0) return null;
+        const original = studentsCache[index];
+        const student = JSON.parse(JSON.stringify(original));
+        if (updater(student) === false) return original;
+        const next = studentsCache.slice();
+        next[index] = student;
+        writeJsonAtomic(STUDENTS_FILE, { students: next }, true);
+        studentsCache = next;
+        if (configCache.className) {
+            writeJsonAtomic(getClassFilePath(configCache.className), { className: configCache.className, students: next });
+        }
+        return student;
+    }
+
     commitTrainingReward(id, challengeId, updater) {
         const index = studentsCache.findIndex(s => s.id === Number(id));
         if (index < 0) return null;
@@ -352,6 +369,7 @@ class DataStore {
         const student = this.getStudentById(id);
         if (!student) return false;
         student.passwordHash = bcrypt.hashSync(newPassword, 8);
+        delete student.recoveryDeviceProof;
         this.saveStudents();
         return true;
     }

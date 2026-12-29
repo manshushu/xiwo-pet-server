@@ -131,7 +131,7 @@ function Resolve-TargetDeployDir([string]$explicitDir) {
     }
 
     # 5. Common default install paths
-    foreach ($defPath in @('D:\在玩\电子宠物积分系统', 'D:\电子宠物积分系统', 'C:\电子宠物积分系统')) {
+    foreach ($defPath in @('D:\电子宠物积分系统', 'C:\电子宠物积分系统')) {
         if (($defPath.TrimEnd('\') -ine $SourceDir.TrimEnd('\')) -and (Test-HasInstalledApp $defPath)) {
             return (Resolve-Path -LiteralPath $defPath).Path
         }

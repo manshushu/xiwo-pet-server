@@ -470,6 +470,14 @@
                 if (Date.now() >= lockedUntil) lockFor(0);
             }
         });
+        function openResetModal(state, token) {
+            state.token = token;
+            alertText('reset-status-box');
+            freshPassword.value = '';
+            if (freshPassword.type !== 'password') toggle(freshPassword, $('btn-toggle-reset-pwd'));
+            resetModal.classList.add('active');
+            freshPassword.focus();
+        }
         async function poll(state) {
             if (resetState !== state) return;
             if (Date.now() >= state.deadline) {
@@ -481,12 +489,7 @@
                 const data = await res.json();
                 if (resetState !== state) return;
                 if (data.status === 'approved' && data.resetToken) {
-                    state.token = data.resetToken;
-                    alertText('reset-status-box');
-                    freshPassword.value = '';
-                    if (freshPassword.type !== 'password') toggle(freshPassword, $('btn-toggle-reset-pwd'));
-                    resetModal.classList.add('active');
-                    freshPassword.focus();
+                    openResetModal(state, data.resetToken);
                     return;
                 }
                 if (data.status === 'rejected') {
@@ -510,6 +513,10 @@
                 if (!data.success) {
                     closeRecovery();
                     return alertText('login-error', data.message || '未能申请，请重试');
+                }
+                if (data.status === 'approved' && data.resetToken) {
+                    openResetModal(state, data.resetToken);
+                    return;
                 }
                 alertText('reset-status-box', '已申请，等老师确认');
                 poll(state);
